@@ -20,36 +20,32 @@ Sh4ICache icache;
 Sh4OCache ocache;
 Sh4Interpreter *Sh4Interpreter::Instance;
 
-#include <algorithm>
-#include "sb.h"
+#include "pipeline.h"
+
+static Pipeline pipeline;
 
 template<bool Strict>
 void Sh4Interpreter::execute(u16 op)
 {
 	if constexpr (Strict)
 	{
-		if (sb_on < 0) sb_on = getenv("PIPE") ? atoi(getenv("PIPE")) : 1;
 		const u64 now = bus.now();
-		u64 issue = now;
-		if (sb_on)
-		{
-			issue = sb_issue(op, ctx->pc - 2, now);
-			sh4cycles.addCycles((int)(issue - now));
-		}
+		if (pipeline.on)
+			sh4cycles.addCycles((int)(pipeline.issue(op, ctx->pc - 2, now, ctx->sr.T != 0, ctx->fpscr.PR == 1) - now));
 		if (ctx->sr.FD == 1 && OpDesc[op]->IsFloatingPoint())
 			throw SH4ThrownException(ctx->pc - 2, Sh4Ex_FpuDisabled);
 		bus.begin();
-		// a branch runs its delay slot from here: what that takes is counted there
-		const sb_op *me = sb_last;
-		const u64 own = bus.now();
+		const void *me = pipeline.instruction();
+		const u64 issued = bus.now();
 		OpPtr[op](ctx, op);
-		if (sb_on)
-		{
-			if (sb_last == me)
-				sh4cycles.addCycles((int)(sb_done(own, (int)(bus.now() - own)) - bus.now()));
-		}
-		else
+		if (!pipeline.on)
 			sh4cycles.executeCycles(op);
+		else if (pipeline.instruction() == me)
+		{
+			// (a branch has carried out its delay slot in there, with the time that took)
+			const u64 done = bus.now();
+			sh4cycles.addCycles((int)(pipeline.finish(issued, (int)(done - issued)) - done));
+		}
 		return;
 	}
 	if (ctx->sr.FD == 1 && OpDesc[op]->IsFloatingPoint())
@@ -115,7 +111,7 @@ void Sh4Interpreter::runLoop()
 					if constexpr (Strict)
 					{
 						const u32 pc0 = ctx->pc; const int c0 = ctx->cycle_counter;
-						bus.fetchFrom = sb_branch != 0 && pc0 != sb_pc + 2 ? sb_brt : bus.now();
+						bus.fetchFrom = pipeline.toTarget() ? pipeline.branchClock() : bus.now();
 						u32 op = ReadNexOp();
 						const int c1 = ctx->cycle_counter; const u32 r0 = g_prof_dread, w0 = g_prof_dwb;
 						execute<Strict>(op);
@@ -132,7 +128,11 @@ void Sh4Interpreter::runLoop()
 			} catch (const SH4ThrownException& ex) {
 				Do_Exception(ex.epc, ex.expEvn);
 				// an exception requires the instruction pipeline to drain, so approx 5 cycles
-				sh4cycles.addCycles(5 * sh4cycles.ratio());
+				if constexpr (Strict)
+					// measured on a console (accucast), the return included
+					sh4cycles.addCycles(ex.expEvn == Sh4Ex_AddressErrorRead || ex.expEvn == Sh4Ex_AddressErrorWrite ? 13 : 9);
+				else
+					sh4cycles.addCycles(5 * sh4cycles.ratio());
 			}
 		} while (ctx->CpuRunning);
 	} catch (const debugger::Stop&) {
@@ -144,6 +144,8 @@ void Sh4Interpreter::Run()
 	Instance = this;
 	ctx->restoreHostRoundingMode();
 	setRatio();
+	static const bool pipe = getenv("PIPE") == nullptr || atoi(getenv("PIPE")) != 0;
+	pipeline.on = pipe;
 
 	if (strict::on)
 		runLoop<true>();

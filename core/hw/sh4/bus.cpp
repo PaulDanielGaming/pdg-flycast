@@ -15,7 +15,7 @@ static constexpr int FillRest = 6;									// a line comes as four pairs of word
 // ROWX, LINEX in the environment: bus clocks more for an access to a row that is not open and for each line of 32 bytes. They are fitted to a whole program recorded
 // from a console, which ran slower than the measured times above alone make it. 0 and 0: the measured times.
 static int extra(const char *name, int fitted) { return 2 * (getenv(name) != nullptr ? atoi(getenv(name)) : fitted); }
-static int rowExtra() { static const int c = extra("ROWX", 6); return c; }
+static int rowExtra() { static const int c = extra("ROWX", 10); return c; }
 static int lineExtra() { static const int c = extra("LINEX", 3); return c; }
 
 struct Device { int read, writeHold, writeBusy; };
@@ -328,15 +328,18 @@ void Sh4Bus::fetchLine(u32 addr)
 		ctx->cycle_counter -= (int)(data - t);
 }
 
-// Each 32 bits of code are a read
+// Each 32 bits of code are a read. The next ones are read ahead, behind the instructions; a taken branch reads its target anew.
 void Sh4Bus::fetchWord(u32 addr)
 {
-	if ((addr >> 2) == fetchedWord && (addr & 2) != 0)
-		return;
-	fetchedWord = addr >> 2;
 	const u64 t = now();
+	const bool goesOn = fetchFrom == t && t < wordEnd + 64;
+	const u32 word = addr >> 2;
+	if (goesOn && word == fetchedWord)
+		return;
+	const u64 from = goesOn && word == fetchedWord + 1 ? std::max(wordEnd + 2, t > 32 ? t - 32 : 0) : fetchFrom;
+	fetchedWord = word;
 	u64 start;
-	const u64 data = readAt(t, addr, 4, start);
-	if (data > t)
-		ctx->cycle_counter -= (int)(data - t);
+	wordEnd = readAt(from, addr, 4, start);
+	if (wordEnd > t)
+		ctx->cycle_counter -= (int)(wordEnd - t);
 }

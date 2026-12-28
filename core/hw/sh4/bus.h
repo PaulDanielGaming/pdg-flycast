@@ -93,6 +93,7 @@ private:
 	u64 posted = 0;
 	u64 fetchEnd = 0;			// the instruction cache has its last line in
 	u32 fetchedWord = ~0u;
+	u64 wordEnd = 0;
 	std::deque<std::pair<u64, u64>> dma;
 	int dmaTurn = -1;
 	bool dmaUsed = false;
