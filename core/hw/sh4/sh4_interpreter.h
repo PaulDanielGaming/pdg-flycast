@@ -24,14 +24,15 @@ protected:
 	Sh4Context *ctx = nullptr;
 
 private:
+	template<bool Strict>
+	void execute(u16 op);
+	template<bool Strict>
+	void runLoop();
 	void ExecuteOpcode(u16 op);
+	void setRatio();
 	u16 ReadNexOp();
 
 	Sh4Cycles sh4cycles{CPU_RATIO};
-	// SH4 underclock factor when using the interpreter so that it's somewhat usable
-#ifdef STRICT_MODE
-	static constexpr int CPU_RATIO = 1;
-#else
+	// SH4 underclock factor when using the interpreter so that it's somewhat usable. None with console timing.
 	static constexpr int CPU_RATIO = 8;
-#endif
 };

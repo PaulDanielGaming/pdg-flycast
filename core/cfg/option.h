@@ -350,6 +350,7 @@ using OptionString = Option<std::string>;
 // Dynarec
 
 extern Option<bool> DynarecEnabled;
+extern Option<bool> StrictTiming;	// console timing, see hw/sh4/strict.h
 #ifndef LIBRETRO
 extern Option<int> Sh4Clock;
 #endif
@@ -465,7 +466,7 @@ extern Option<int> MaxThreads;
 extern Option<int> AutoSkipFrame;		// 0: none, 1: some, 2: more
 extern Option<int> RenderResolution;
 extern Option<bool> IntegerScale;
-extern Option<bool> LinearInterpolation;
+extern Option<int> PictureFilter;		// 0: sharp, 1: smooth, 2: smooth with scan lines, 3: CRT, 4: CRT with scan lines (rend/picture.h)
 extern Option<bool> VSync;
 extern Option<int64_t> PixelBufferSize;
 extern Option<int> AnisotropicFiltering;

@@ -7,6 +7,7 @@
 #include "hw/sh4/sh4_mmr.h"
 #include "hw/sh4/sh4_core.h"
 #include "hw/sh4/sh4_cache.h"
+#include "hw/sh4/strict.h"
 #include "cfg/option.h"
 #include "emulator.h"
 
@@ -67,13 +68,13 @@ static void CCN_CCR_write(u32 addr, u32 value)
 	if (temp.ICI) {
 		DEBUG_LOG(SH4, "Sh4: i-cache invalidation %08X", Sh4cntx.pc);
 		//Shikigami No Shiro II uses ICI frequently
-		if (!config::DynarecEnabled)
+		if (strict::on)
 			icache.Invalidate();
 		temp.ICI = 0;
 	}
 	if (temp.OCI) {
 		DEBUG_LOG(SH4, "Sh4: o-cache invalidation %08X", Sh4cntx.pc);
-		if (!config::DynarecEnabled)
+		if (strict::on)
 			ocache.Invalidate();
 		temp.OCI = 0;
 	}

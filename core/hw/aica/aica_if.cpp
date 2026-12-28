@@ -5,6 +5,7 @@
 */
 
 #include "aica_if.h"
+#include "hw/sh4/strict.h"
 #include "aica_mem.h"
 #include "hw/holly/sb.h"
 #include "hw/holly/holly_intc.h"
@@ -243,37 +244,31 @@ static int dma_end_sched(int tag, int cycles, int jitter, void *arg)
 
 static bool check_STAG(u32 addr)
 {
-#ifdef STRICT_MODE
+	if (!strict::on)
+		return true;
 	const u32 area = (addr >> 26) & 7;
 	// Aica and G2 Ext dev #1 and #2 on area 0
 	// G2 Ext dev #3 on area 5
 	return area == 0 || area == 5;
-#else
-	return true;
-#endif
 }
 
 static bool check_STAR(u32 addr)
 {
-#ifdef STRICT_MODE
+	if (!strict::on)
+		return true;
 	const u32 area = (addr >> 26) & 7;
 	// System RAM and VRAM
 	return area == 3 || area == 1;
-#else
-	return true;
-#endif
 }
 
 static bool check_STAR_overrun(u32 addr)
 {
-#ifdef STRICT_MODE
+	if (!strict::on)
+		return true;
 	u32 bottom = (((SB_G2APRO >> 8) & 0x7f) << 20) | 0x08000000;
 	u32 top = ((SB_G2APRO & 0x7f) << 20) | 0x080fffe0;
 
 	return addr >= bottom && addr <= top;
-#else
-	return true;
-#endif
 }
 
 template<u32 ENABLE, u32 START, u32 SRC, u32 DEST, u32 LEN, u32 DIR,

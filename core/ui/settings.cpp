@@ -42,6 +42,9 @@ static void gui_settings_advanced()
 				T("Use the interpreter. Very slow but may help in case of a dynarec problem"));
 		ImGui::Columns(1, nullptr, false);
 
+		OptionCheckbox(T("Console Timing"), config::StrictTiming,
+				T("For testing homebrew. Counts the time of the SH4's pipeline, its caches, main memory and the bus as on a console. Uses the interpreter whatever the CPU mode, and runs slower than a console."));
+
 		OptionSlider(T("SH4 Clock"), config::Sh4Clock, 100, 300,
 				T("Over/Underclock the main SH4 CPU. Default is 200 MHz. Other values may crash, freeze or trigger unexpected nuclear reactions."),
 				"%d MHz");

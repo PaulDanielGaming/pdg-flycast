@@ -1,9 +1,6 @@
 #pragma once
-//#define STRICT_MODE
-#ifndef STRICT_MODE
 #define FAST_MMU
 #define USE_WINCE_HACK
-#endif
 
 #define DC_PLATFORM_DREAMCAST   0
 #define DC_PLATFORM_DEV_UNIT    1

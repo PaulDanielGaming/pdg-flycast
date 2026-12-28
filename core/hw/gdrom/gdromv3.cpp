@@ -8,6 +8,7 @@ static bool t_first;     // a read command has just come
 #include "gdromv3.h"
 #include "gdrom_if.h"
 #include "cfg/option.h"
+#include "hw/sh4/strict.h"
 #include "hw/holly/holly_intc.h"
 #include "hw/holly/sb.h"
 #include "hw/sh4/modules/dmac.h"
@@ -979,27 +980,31 @@ static void gd_process_spi_cmd()
 			{
 				bool min_sec_frame = param_type == 2;
 				cdda.StartAddr.FAD = cdda.CurrAddr.FAD = GetFAD(&packet_cmd.data_8[2], min_sec_frame);
-#ifdef STRICT_MODE
-				SecNumber.Status = GD_SEEK;
-				GDStatus.DSC = 0;
-				sh4_sched_request(gdrom_schid, SH4_MAIN_CLOCK / 50);	// 20 ms
-#else
-				GDStatus.DSC = 1;
-#endif
+				if (strict::on)
+				{
+					SecNumber.Status = GD_SEEK;
+					GDStatus.DSC = 0;
+					sh4_sched_request(gdrom_schid, SH4_MAIN_CLOCK / 50);	// 20 ms
+				}
+				else
+					GDStatus.DSC = 1;
 			}
 			else if (param_type == 3)
 			{
 				//stop audio , goto home
 				cdda.StartAddr.FAD = cdda.CurrAddr.FAD = 150;
 				cdda.status = cdda_t::NoInfo;
-#ifdef STRICT_MODE
-				SecNumber.Status = GD_BUSY;
-				GDStatus.DSC = 0;
-				sh4_sched_request(gdrom_schid, SH4_MAIN_CLOCK / 50);	// 20 ms
-#else
-				SecNumber.Status = GD_STANDBY;
-				GDStatus.DSC = 1;
-#endif
+				if (strict::on)
+				{
+					SecNumber.Status = GD_BUSY;
+					GDStatus.DSC = 0;
+					sh4_sched_request(gdrom_schid, SH4_MAIN_CLOCK / 50);	// 20 ms
+				}
+				else
+				{
+					SecNumber.Status = GD_STANDBY;
+					GDStatus.DSC = 1;
+				}
 			}
 			else if (param_type == 4)
 			{

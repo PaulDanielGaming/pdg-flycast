@@ -18,6 +18,7 @@
 */
 #include "sh4_cycles.h"
 #include "sh4_sched.h"
+#include "strict.h"
 #include <cstdlib>
 #include "modules/mmu.h"
 
@@ -25,7 +26,6 @@ int Sh4Cycles::countCycles(u16 op)
 {
 	sh4_opcodelistentry *opcode = OpDesc[op];
 	int cycles = 0;
-#ifndef STRICT_MODE
 	static const bool isMemOp[45] {
 		false,
 		false,
@@ -64,13 +64,13 @@ int Sh4Cycles::countCycles(u16 op)
 		false,
 		true,	// mac.wl @Rm+,@Rn+
 	};
-	if (isMemOp[opcode->ex_type])
+	// With console timing the caches and the bus have their own times
+	if (!strict::on && isMemOp[opcode->ex_type])
 	{
 		if (++memOps < 4)
 			cycles = mmu_enabled() ? 5 : 2;
 	}
 	// TODO only for mem read?
-#endif
 
 	if (lastUnit == CO
 			|| opcode->unit == CO
@@ -98,13 +98,13 @@ int Sh4Cycles::countCycles(u16 op)
 // 5 G2 ext   3
 // 6 reserved 3
 
-// Main memory: 2 x (512K x 32 bits x 4 banks): bank a[23:22], row a[21:11], each bank with one row of 2 KB open.  RAMROWS=1 in the environment: an access to the
+// Main memory: 2 x (512K x 32 bits x 4 banks): bank a[23:22], row a[21:11], each bank with one row of 2 KB open.  RAMROWS=1 in the environment (0: fixed times): an access to the
 // open row of its bank 7 (read) or 4 (write) bus clocks, else 12 or 9 (Sega, SH4 access990312).  A refresh closes all rows: every 15.6 us (RAMROWS over 1: that many bus clocks between).
-static int ram_rows() { static const int c = getenv("RAMROWS") ? atoi(getenv("RAMROWS")) : 0; return c; }
+static int ram_rows() { static const int c = getenv("RAMROWS") ? atoi(getenv("RAMROWS")) : 1560; return c; }
 // ROWX, LINEX: bus clocks more for an access to a row that is not open, and for every line of 32 bytes (fitted to a console capture, 26 December 2026)
-static int ram_x(const char *n) { return getenv(n) ? atoi(getenv(n)) : 0; }
-static int rowx() { static const int c = ram_x("ROWX"); return c; }
-static int linex() { static const int c = ram_x("LINEX"); return c; }
+static int ram_x(const char *n, int d) { return getenv(n) ? atoi(getenv(n)) : d; }
+static int rowx() { static const int c = ram_x("ROWX", 10); return c; }
+static int linex() { static const int c = ram_x("LINEX", 3); return c; }
 static bool ram_row(u32 addr)
 {
 	static u32 open[4] = { ~0u, ~0u, ~0u, ~0u }; static u64 last; const u32 b = addr >> 22 & 3, r = addr >> 11 & 0x7ff;

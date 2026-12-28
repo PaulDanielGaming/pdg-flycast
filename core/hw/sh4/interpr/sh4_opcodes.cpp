@@ -12,9 +12,8 @@
 #include "hw/sh4/dyna/decoder.h"
 #include "emulator.h"
 
-#ifdef STRICT_MODE
 #include "hw/sh4/sh4_cache.h"
-#endif
+#include "hw/sh4/strict.h"
 
 //Read Mem macros
 
@@ -783,18 +782,15 @@ sh4op(i1110_nnnn_iiii_iiii)
 }
 
 
- #ifdef STRICT_MODE
 bool g_movca;
-#endif
+
 //movca.l R0, @<REG_N>
 sh4op(i0000_nnnn_1100_0011)
 {
 	u32 n = GetN(op);
-#ifdef STRICT_MODE
-	g_movca = true; WriteMemU32(ctx->r[n], ctx->r[0]); g_movca = false;
-#else
+	g_movca = strict::on;
 	WriteMemU32(ctx->r[n], ctx->r[0]);
-#endif
+	g_movca = false;
 }
 
 //clrmac
@@ -1127,25 +1123,22 @@ sh4op(i0000_0000_0011_1000)
 //ocbi @<REG_N>
 sh4op(i0000_nnnn_1001_0011)
 {
-#ifdef STRICT_MODE
-	ocache.WriteBack(ctx->r[GetN(op)], false, true);
-#endif
+	if (strict::on)
+		ocache.WriteBack(ctx->r[GetN(op)], false, true);
 }
 
 //ocbp @<REG_N>
 sh4op(i0000_nnnn_1010_0011)
 {
-#ifdef STRICT_MODE
-	ocache.WriteBack(ctx->r[GetN(op)], true, true);
-#endif
+	if (strict::on)
+		ocache.WriteBack(ctx->r[GetN(op)], true, true);
 }
 
 //ocbwb @<REG_N>
 sh4op(i0000_nnnn_1011_0011)
 {
-#ifdef STRICT_MODE
-	ocache.WriteBack(ctx->r[GetN(op)], true, false);
-#endif
+	if (strict::on)
+		ocache.WriteBack(ctx->r[GetN(op)], true, false);
 }
 
 //pref @<REG_N>
@@ -1158,11 +1151,9 @@ sh4op(i0000_nnnn_1000_0011)
 	{
 		ctx->doSqWrite(Dest, ctx);
 	}
-	else
+	else if (strict::on)
 	{
-#ifdef STRICT_MODE
 		ocache.Prefetch(Dest);
-#endif
 	}
 }
 

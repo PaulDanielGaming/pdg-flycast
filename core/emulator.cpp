@@ -48,6 +48,7 @@
 #include "ui/gui.h"
 #endif
 #include "hw/sh4/sh4_interpreter.h"
+#include "hw/sh4/strict.h"
 #include "hw/sh4/dyna/ngen.h"
 #include "oslib/i18n.h"
 
@@ -544,7 +545,7 @@ void Emulator::init()
 Sh4Executor *Emulator::getSh4Executor()
 {
 #if FEAT_SHREC != DYNAREC_NONE
-	if(config::DynarecEnabled)
+	if (config::DynarecEnabled && !strict::on)
 		return recompiler;
 	else
 #endif
@@ -882,7 +883,11 @@ void loadGameSpecificSettings()
 	{
 		config::WidescreenGameHacks.override(false);
 		config::DynarecEnabled.override(true);
+		config::StrictTiming.override(false);
 	}
+	if (config::GGPOEnable)
+		config::StrictTiming.override(false);
+	strict::update();
 }
 
 void Emulator::step()
@@ -993,6 +998,7 @@ void Emulator::start()
 		return;
 	}
 	state = Running;
+	strict::update();
 	SetMemoryHandlers();
 	if (config::GGPOEnable && config::ThreadedRendering)
 		// Not supported with GGPO

@@ -13,9 +13,8 @@
 #include "hw/sh4/modules/mmu.h"
 #include "cfg/option.h"
 
-#ifdef STRICT_MODE
 #include "sh4_cache.h"
-#endif
+#include "strict.h"
 
 //main system mem
 RamRegion mem_b;
@@ -290,21 +289,27 @@ u8* GetMemPtr(u32 addr, u32 size)
 	return nullptr;
 }
 
+bool strict::on;
+
+void strict::update()
+{
+	on = config::StrictTiming;
+}
+
 void SetMemoryHandlers()
 {
-#ifdef STRICT_MODE
-	static bool interpreterRunning;
+	static bool cachesInUse;
 
-	if (config::DynarecEnabled && interpreterRunning)
+	if (cachesInUse && !strict::on)
 	{
-		// Flush caches when interp -> dynarec
+		// Console timing has been switched off: main memory gets what the caches hold
 		ocache.WriteBackAll();
 		icache.Invalidate();
 	}
 
-	if (!config::DynarecEnabled)
+	cachesInUse = strict::on;
+	if (strict::on)
 	{
-		interpreterRunning = true;
 		IReadMem16 = &IReadCachedMem;
 		ReadMem8 = &ReadCachedMem<u8>;
 		ReadMem16 = &ReadCachedMem<u16>;
@@ -318,8 +323,6 @@ void SetMemoryHandlers()
 
 		return;
 	}
-	interpreterRunning = false;
-#endif
 	if (mmu_enabled())
 	{
 		IReadMem16 = &mmu_IReadMem16;

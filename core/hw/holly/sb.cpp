@@ -343,9 +343,7 @@ void HollyRegisters::init()
 
 
 	//0x005F6C04    SB_MDSTAR   RW  Maple-DMA command table address
-#ifndef STRICT_MODE
-	setRW<SB_MDSTAR_addr, u32, 0x1fffffe0>();
-#endif
+	// maple
 
 	//0x005F6C10    SB_MDTSEL   RW  Maple-DMA trigger select
 	setRW<SB_MDTSEL_addr, u32, 1>();
@@ -435,13 +433,11 @@ void HollyRegisters::init()
 	//0x005F74F8    SB_GDLEND   R   GD-DMA transfer counter
 	setReadOnly<SB_GDLEND_addr>();
 
-#ifndef STRICT_MODE
 	//0x005F7800    SB_ADSTAG   RW  AICA:G2-DMA G2 start address
-	setRW<SB_ADSTAG_addr, u32, 0x1fffffe0>();
+	// aica
 
 	//0x005F7804    SB_ADSTAR   RW  AICA:G2-DMA system memory start address
-	setRW<SB_ADSTAR_addr, u32, 0x1fffffe0>();
-#endif
+	// aica
 
 	//0x005F7808    SB_ADLEN    RW  AICA:G2-DMA length
 	setRW<SB_ADLEN_addr, u32, 0x81FFFFE0>();

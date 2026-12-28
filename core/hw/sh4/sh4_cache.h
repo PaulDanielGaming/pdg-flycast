@@ -49,17 +49,12 @@ static bool translatedArea(u32 area)
 	return translated_areas[area];
 }
 
-#ifdef STRICT_MODE
-extern bool g_movca;
+extern bool g_movca;            // a movca.l is writing: its line is allocated without a read
 extern u32 g_prof_dread, g_prof_dwb, g_prof_dpref;
 extern u32 *g_trc; extern u32 g_trcn, g_trcmax, g_trcall;   // PROF with PROFTRACE=millions: the data cache's uses in order (4 M of every 36 M)
 static inline void trc_(u32 a, u32 k) { if (g_trc && (a & 0x1c000000) == 0x0c000000 && (g_trcall++ % 36000000) < 4000000 && g_trcn < g_trcmax) g_trc[g_trcn++] = ((a & 0xffffff) >> 5) | (k << 24); }
 extern u32 *g_heat;             // PROF: for each line of main memory how often it was used through the data cache, and how often it had to be read (interpreter.cpp)
 #define PROF_COUNT(x) (x)++
-#else
-static const bool g_movca = false;
-#define PROF_COUNT(x)
-#endif
 //
 // SH4 instruction cache
 //

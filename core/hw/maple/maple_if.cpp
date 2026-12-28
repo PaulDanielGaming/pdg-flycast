@@ -5,6 +5,7 @@
 #include "hw/holly/sb.h"
 #include "hw/sh4/sh4_mem.h"
 #include "hw/sh4/sh4_sched.h"
+#include "hw/sh4/strict.h"
 #include "network/ggpo.h"
 #include "hw/naomi/card_reader.h"
 
@@ -103,9 +104,11 @@ static void maple_SB_MDEN_Write(u32 addr, u32 data)
 		INFO_LOG(MAPLE, "Maple DMA abort ?");
 }
 
-#ifdef STRICT_MODE
+// The address checks a console makes, with console timing only
 static bool check_mdapro(u32 addr)
 {
+	if (!strict::on)
+		return true;
 	u32 area = (addr >> 26) & 7;
 	u32 bottom = ((((SB_MDAPRO >> 8) & 0x7f) << 20) | 0x08000000);
 	u32 top = (((SB_MDAPRO & 0x7f) << 20) | 0x080fffe0);
@@ -124,7 +127,6 @@ static void maple_SB_MDSTAR_Write(u32 addr, u32 data)
 	if (!check_mdapro(SB_MDSTAR))
 		asic_RaiseInterrupt(holly_MAPLE_ILLADDR);
 }
-#endif
 
 static u32 getPort(u32 addr)
 {
@@ -141,14 +143,12 @@ static void maple_DoDma()
 
 	DEBUG_LOG(MAPLE, "Maple: DoMapleDma SB_MDSTAR=%x", SB_MDSTAR);
 	u32 addr = SB_MDSTAR;
-#ifdef STRICT_MODE
 	if (!check_mdapro(addr))
 	{
 		asic_RaiseInterrupt(holly_MAPLE_ILLADDR);
 		SB_MDST = 0;
 		return;
 	}
-#endif
 
 	ggpo::getInput(mapleInputState);
 	// TODO put this elsewhere and let the card readers handle being called multiple times
@@ -184,14 +184,10 @@ static void maple_DoDma()
 		{
 		case MP_Start:
 		{
-#ifdef STRICT_MODE
-			if (!check_mdapro(header_2) || !check_mdapro(addr + (2 + plen) * sizeof(u32) - 1))
-			{
-#else
-			if (GetMemPtr(header_2, 1) == nullptr)
+			if (strict::on ? !check_mdapro(header_2) || !check_mdapro(addr + (2 + plen) * sizeof(u32) - 1)
+					: GetMemPtr(header_2, 1) == nullptr)
 			{
 				INFO_LOG(MAPLE, "DMA Error: destination not in system ram: %x", header_2);
-#endif
 				header_2 = 0;
 			}
 
@@ -240,7 +236,6 @@ static void maple_DoDma()
 				u32 outlen = pDevice->RawDma(&p_data[0], plen * sizeof(u32), outbuf);
 				xferIn += plen * sizeof(u32) + 3; // start, parity and stop bytes
 				xferOut += outlen + 3;
-#ifdef STRICT_MODE
 				if (!check_mdapro(header_2 + outlen - 1))
 				{
 					asic_RaiseInterrupt(holly_MAPLE_OVERRUN);
@@ -248,7 +243,6 @@ static void maple_DoDma()
 					mapleDmaOut.clear();
 					return;
 				}
-#endif
 				if (swap_msb)
 					for (u32 i = 0; i < outlen / 4; i++)
 						outbuf[i] = SWAP32(outbuf[i]);
@@ -353,9 +347,7 @@ void maple_Init()
 	hollyRegs.setWriteHandler<SB_MDEN_addr>(maple_SB_MDEN_Write);
 	hollyRegs.setWriteHandler<SB_MSHTCL_addr>(maple_SB_MSHTCL_Write);
 	hollyRegs.setWriteOnly<SB_MDAPRO_addr>(maple_SB_MDAPRO_Write);
-#ifdef STRICT_MODE
 	hollyRegs.setWriteHandler<SB_MDSTAR_addr>(maple_SB_MDSTAR_Write);
-#endif
 
 	maple_schid = sh4_sched_register(0, maple_schd);
 }

@@ -20,22 +20,34 @@ Sh4ICache icache;
 Sh4OCache ocache;
 Sh4Interpreter *Sh4Interpreter::Instance;
 
-#ifdef STRICT_MODE
 #include "sb.h"
-#endif
-void Sh4Interpreter::ExecuteOpcode(u16 op)
+
+template<bool Strict>
+void Sh4Interpreter::execute(u16 op)
 {
-#ifdef STRICT_MODE
 	const u32 pc = ctx->pc - 2;
-#endif
 	if (ctx->sr.FD == 1 && OpDesc[op]->IsFloatingPoint())
 		throw SH4ThrownException(ctx->pc - 2, Sh4Ex_FpuDisabled);
 	OpPtr[op](ctx, op);
-#ifdef STRICT_MODE
-	if (sb_on < 0) sb_on = getenv("PIPE") ? atoi(getenv("PIPE")) : 1;
-	if (sb_on) { sh4cycles.addCycles(sb_count(op, pc)); return; }
-#endif
+	if constexpr (Strict)
+	{
+		if (sb_on < 0) sb_on = getenv("PIPE") ? atoi(getenv("PIPE")) : 1;
+		if (sb_on) { sh4cycles.addCycles(sb_count(op, pc)); return; }
+	}
 	sh4cycles.executeCycles(op);
+}
+
+void Sh4Interpreter::ExecuteOpcode(u16 op)
+{
+	if (strict::on)
+		execute<true>(op);
+	else
+		execute<false>(op);
+}
+
+void Sh4Interpreter::setRatio()
+{
+	sh4cycles.setRatio(strict::on ? 1 : CPU_RATIO);
 }
 
 u16 Sh4Interpreter::ReadNexOp()
@@ -50,7 +62,6 @@ u16 Sh4Interpreter::ReadNexOp()
 	return IReadMem16(addr);
 }
 
-#ifdef STRICT_MODE
 // PROF=file: cycles of fetching and of executing, lines read and written back, by the instruction's address in main memory;
 // from PROFSKIP seconds of the machine's time on, the file written again every two seconds of it
 u32 *g_heat; u32 *g_trc, g_trcn, g_trcmax, g_trcall;
@@ -70,41 +81,52 @@ static inline void profile(u32 pc, int f, int e, u32 r, u32 w)
 	prof_t& p = prof[(pc & 0xffffff) >> 1]; p.fetch += f; p.exec += e; p.dread += r; p.dwb += w;
 	if (prof_cycles >= prof_next) { prof_next += 400000000; { char hn[512]; snprintf(hn, sizeof hn, "%s.heat", prof_name); FILE *ho = fopen(hn, "wb"); if (ho) { fwrite(g_heat, 4, 1 << 20, ho); fclose(ho); } } FILE *o = fopen(prof_name, "wb"); if (o) { u64 n = prof_cycles - prof_skip; fwrite(&n, 8, 1, o); for (u32 i = 0; i < 1 << 23; i++) if (prof[i].exec || prof[i].fetch) { u32 a = i * 2; fwrite(&a, 4, 1, o); fwrite(&prof[i], sizeof(prof_t), 1, o); } fclose(o); } }
 }
-#endif
 
-void Sh4Interpreter::Run()
+template<bool Strict>
+void Sh4Interpreter::runLoop()
 {
-	Instance = this;
-	ctx->restoreHostRoundingMode();
-
 	try {
 		do
 		{
 			try {
 				do
 				{
-#ifdef STRICT_MODE
-					const u32 pc0 = ctx->pc; const int c0 = ctx->cycle_counter;
-					u32 op = ReadNexOp();
-					const int c1 = ctx->cycle_counter; const u32 r0 = g_prof_dread, w0 = g_prof_dwb;
-					ExecuteOpcode(op);
-					profile(pc0, c0 - c1, c1 - ctx->cycle_counter, g_prof_dread - r0, g_prof_dwb - w0);
-#else
-					u32 op = ReadNexOp();
-
-					ExecuteOpcode(op);
-#endif
+					if constexpr (Strict)
+					{
+						const u32 pc0 = ctx->pc; const int c0 = ctx->cycle_counter;
+						u32 op = ReadNexOp();
+						const int c1 = ctx->cycle_counter; const u32 r0 = g_prof_dread, w0 = g_prof_dwb;
+						execute<Strict>(op);
+						profile(pc0, c0 - c1, c1 - ctx->cycle_counter, g_prof_dread - r0, g_prof_dwb - w0);
+					}
+					else
+					{
+						u32 op = ReadNexOp();
+						execute<Strict>(op);
+					}
 				} while (ctx->cycle_counter > 0);
 				ctx->cycle_counter += SH4_TIMESLICE;
 				UpdateSystem_INTC();
 			} catch (const SH4ThrownException& ex) {
 				Do_Exception(ex.epc, ex.expEvn);
 				// an exception requires the instruction pipeline to drain, so approx 5 cycles
-				sh4cycles.addCycles(5 * CPU_RATIO);
+				sh4cycles.addCycles(5 * sh4cycles.ratio());
 			}
 		} while (ctx->CpuRunning);
 	} catch (const debugger::Stop&) {
 	}
+}
+
+void Sh4Interpreter::Run()
+{
+	Instance = this;
+	ctx->restoreHostRoundingMode();
+	setRatio();
+
+	if (strict::on)
+		runLoop<true>();
+	else
+		runLoop<false>();
 
 	ctx->CpuRunning = false;
 	Instance = nullptr;
@@ -124,6 +146,7 @@ void Sh4Interpreter::Stop()
 void Sh4Interpreter::Step()
 {
 	Instance = this;
+	setRatio();
 
 	ctx->restoreHostRoundingMode();
 	try {
@@ -132,7 +155,7 @@ void Sh4Interpreter::Step()
 	} catch (const SH4ThrownException& ex) {
 		Do_Exception(ex.epc, ex.expEvn);
 		// an exception requires the instruction pipeline to drain, so approx 5 cycles
-		sh4cycles.addCycles(5 * CPU_RATIO);
+		sh4cycles.addCycles(5 * sh4cycles.ratio());
 	} catch (const debugger::Stop&) {
 	}
 	Instance = nullptr;

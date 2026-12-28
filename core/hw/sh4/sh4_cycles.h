@@ -51,6 +51,13 @@ public:
 		ctx->cycle_counter -= writeAccessCycles(addr, size);
 	}
 
+	void setRatio(int ratio) {
+		cpuRatio = ratio;
+	}
+	int ratio() const {
+		return cpuRatio;
+	}
+
 	int countCycles(u16 op);
 
 	void reset()
@@ -78,7 +85,7 @@ private:
 	static int writeExternalAccessCycles(u32 addr, u32 size);
 
 	sh4_eu lastUnit = CO;
-	const int cpuRatio;
+	int cpuRatio;
 	int memOps = 0;
 	Sh4Context *ctx = nullptr;
 };
