@@ -427,7 +427,11 @@ Texture2D texture0;
 
 float4 main(in VertexIn vin) : SV_Target
 {
-	return color * texture0.Sample(sampler0, vin.uv);
+	float4 c = color * texture0.Sample(sampler0, vin.uv);
+#if PICTURE != 0
+	c.rgb = pictureFilter(c.rgb, vin.uv, fwidth(vin.uv));
+#endif
+	return c;
 }
 
 )";
@@ -632,12 +636,24 @@ const ComPtr<ID3D11VertexShader>& DX11Shaders::getQuadVertexShader(bool rotate)
 	return shader;
 }
 
-const ComPtr<ID3D11PixelShader>& DX11Shaders::getQuadPixelShader()
+const ComPtr<ID3D11PixelShader>& DX11Shaders::getQuadPixelShader(int picture)
 {
-	if (!quadPixelShader)
-		quadPixelShader = compilePS(QuadPixelShader, "main", nullptr);
+	ComPtr<ID3D11PixelShader>& shader = quadPixelShaders[picture];
+	if (!shader)
+	{
+		const std::string number = std::to_string(picture);
+		D3D_SHADER_MACRO macros[]
+		{
+			{ "PICTURE", number.c_str() },
+			{ "vec2", "float2" },
+			{ "vec3", "float3" },
+			{ nullptr, nullptr }
+		};
+		const std::string source = std::string(picture::ShaderSource) + QuadPixelShader;
+		shader = compilePS(source.c_str(), "main", macros);
+	}
 
-	return quadPixelShader;
+	return shader;
 }
 
 ComPtr<ID3DBlob> DX11Shaders::compileShader(const char* source, const char* function, const char* profile, const D3D_SHADER_MACRO *pDefines)
@@ -731,7 +747,8 @@ void DX11Shaders::term()
 		shader.reset();
 	quadVertexShader.reset();
 	quadRotateVertexShader.reset();
-	quadPixelShader.reset();
+	for (auto& shader : quadPixelShaders)
+		shader.reset();
 	device.reset();
 }
 

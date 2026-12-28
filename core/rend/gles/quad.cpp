@@ -20,8 +20,8 @@
 
 static const char* VertexShader = R"(
 in highp vec3 in_pos;
-in mediump vec2 in_uv;
-out mediump vec2 vtx_uv;
+in highp vec2 in_uv;
+out highp vec2 vtx_uv;
 
 void main()
 {
@@ -45,6 +45,42 @@ void main()
 	gl_FragColor = tint * texture(tex, vtx_uv);
 }
 )";
+
+static const char* PictureShaderSource = R"(
+in highp vec2 vtx_uv;
+
+uniform sampler2D tex;
+uniform mediump vec4 tint;
+
+void main()
+{
+	vec4 color = tint * texture(tex, vtx_uv);
+	color.rgb = pictureFilter(color.rgb, vtx_uv, fwidth(vtx_uv));
+	gl_FragColor = color;
+}
+)";
+
+const GlQuadDrawer::PictureShader& GlQuadDrawer::getPictureShader(bool rotate, int picture)
+{
+	PictureShader& ps = pictureShaders[rotate][picture];
+	if (ps.program == 0)
+	{
+		OpenGlSource fragmentShader;
+		fragmentShader.addConstant("PICTURE", picture)
+				.addSource(PixelCompatShader)
+				.addSource("precision highp float;\n")
+				.addSource(picture::ShaderSource)
+				.addSource(PictureShaderSource);
+		OpenGlSource vertexShader;
+		vertexShader.addConstant("ROTATE", (int)rotate)
+				.addSource(VertexCompatShader)
+				.addSource(VertexShader);
+		ps.program = gl_CompileAndLink(vertexShader.generate().c_str(), fragmentShader.generate().c_str());
+		glUniform1i(glGetUniformLocation(ps.program, "tex"), 0);	// texture 0
+		ps.tint = glGetUniformLocation(ps.program, "tint");
+	}
+	return ps;
+}
 
 GlQuadDrawer::GlQuadDrawer()
 {
@@ -111,16 +147,28 @@ GlQuadDrawer::~GlQuadDrawer()
 	shader = 0;
 	glcache.DeleteProgram(rot90shader);
 	rot90shader = 0;
+	for (auto& shaders : pictureShaders)
+		for (PictureShader& ps : shaders)
+			if (ps.program != 0)
+				glcache.DeleteProgram(ps.program);
 }
 
-void GlQuadDrawer::draw(GLuint texId, bool rotate, bool swapY, const float *coords, const float *color)
+void GlQuadDrawer::draw(GLuint texId, bool rotate, bool swapY, const float *coords, const float *color, int picture)
 {
 	glcache.Disable(GL_SCISSOR_TEST);
 	glcache.Disable(GL_DEPTH_TEST);
 	glcache.Disable(GL_STENCIL_TEST);
 	glcache.Disable(GL_CULL_FACE);
 
-	glcache.UseProgram(rotate ? rot90shader : shader);
+	GLuint program = rotate ? rot90shader : shader;
+	GLint colorUniform = rotate ? rot90TintUniform : tintUniform;
+	if (picture != 0)
+	{
+		const PictureShader& ps = getPictureShader(rotate, picture);
+		program = ps.program;
+		colorUniform = ps.tint;
+	}
+	glcache.UseProgram(program);
 
 	glActiveTexture(GL_TEXTURE0);
 	glcache.BindTexture(GL_TEXTURE_2D, texId);
@@ -129,7 +177,7 @@ void GlQuadDrawer::draw(GLuint texId, bool rotate, bool swapY, const float *coor
 		static constexpr float white[4] { 1.f, 1.f, 1.f, 1.f };
 		color = white;
 	}
-	glUniform4fv(rotate ? rot90TintUniform : tintUniform, 1, color);
+	glUniform4fv(colorUniform, 1, color);
 
 	if (coords == nullptr)
 	{

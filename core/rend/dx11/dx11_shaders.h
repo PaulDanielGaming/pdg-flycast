@@ -22,6 +22,7 @@
 #include <d3d11.h>
 #include <d3dcompiler.h>
 #include "types.h"
+#include "rend/picture.h"
 #include "windows/comptr.h"
 
 class CachedDX11Shaders
@@ -56,7 +57,8 @@ public:
 	const ComPtr<ID3D11VertexShader>& getVertexShader(bool gouraud, bool naomi2);
 	const ComPtr<ID3D11PixelShader>& getModVolShader();
 	const ComPtr<ID3D11VertexShader>& getMVVertexShader(bool naomi2);
-	const ComPtr<ID3D11PixelShader>& getQuadPixelShader();
+	// picture: a choice of rend/picture.h that needs a shader, or 0
+	const ComPtr<ID3D11PixelShader>& getQuadPixelShader(int picture = 0);
 	const ComPtr<ID3D11VertexShader>& getQuadVertexShader(bool rotate);
 
 	ComPtr<ID3DBlob> getVertexShaderBlob();
@@ -73,7 +75,7 @@ private:
 	ComPtr<ID3D11VertexShader> vertexShaders[8];
 	ComPtr<ID3D11PixelShader> modVolShader;
 	ComPtr<ID3D11VertexShader> modVolVertexShaders[4];
-	ComPtr<ID3D11PixelShader> quadPixelShader;
+	ComPtr<ID3D11PixelShader> quadPixelShaders[picture::Count];
 	ComPtr<ID3D11VertexShader> quadVertexShader;
 	ComPtr<ID3D11VertexShader> quadRotateVertexShader;
 	pD3DCompile D3DCompile = nullptr;

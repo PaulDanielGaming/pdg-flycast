@@ -18,6 +18,7 @@
  */
 #pragma once
 #include "gles.h"
+#include "rend/picture.h"
 
 class GlQuadDrawer
 {
@@ -25,8 +26,10 @@ public:
 	GlQuadDrawer();
 	~GlQuadDrawer();
 
+	// picture: a choice of rend/picture.h that needs a shader, or 0
 	// coords is an optional array of 20 floats (4 vertices with x,y,z,u,v each)
-	void draw(GLuint texId, bool rotate = false, bool swapY = false, const float *coords = nullptr, const float *color = nullptr);
+	void draw(GLuint texId, bool rotate = false, bool swapY = false, const float *coords = nullptr, const float *color = nullptr,
+			int picture = 0);
 
 private:
 	class VertexArray final : public GlVertexArray
@@ -57,4 +60,12 @@ private:
 	std::unique_ptr<GlBuffer> quadIndexBuffer;
 	std::unique_ptr<GlBuffer> quadBufferCustom;
 	VertexArray quadVertexArrayCustom;
+
+	// The picture choices that need a shader (rend/picture.h), made when first used
+	struct PictureShader {
+		GLuint program = 0;
+		GLint tint = -1;
+	};
+	PictureShader pictureShaders[2][picture::Count];	// [rotate][picture]
+	const PictureShader& getPictureShader(bool rotate, int picture);
 };

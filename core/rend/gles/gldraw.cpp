@@ -769,14 +769,20 @@ bool OpenGLRenderer::renderLastFrame()
 	glcache.Disable(GL_SCISSOR_TEST);
 	getWindowboxDimensions(settings.display.width, settings.display.height, gl.ofbo.aspectRatio, dx, dy, config::Rotate90);
 
-	if (gl.bogusBlitFramebuffer || config::Rotate90)
+	int pictureShader = 0;
+#ifndef GLES2
+	if (picture::needsShader() && framebuffer->getTexture() != 0)
+		pictureShader = picture::current();
+#endif
+	if (gl.bogusBlitFramebuffer || config::Rotate90 || pictureShader != 0)
 	{
 		glViewport(dx, dy, settings.display.width - dx * 2, settings.display.height - dy * 2);
 		glBindFramebuffer(GL_FRAMEBUFFER, gl.ofbo.origFbo);
 		glcache.ClearColor(VO_BORDER_COL.red(), VO_BORDER_COL.green(), VO_BORDER_COL.blue(), 1.f);
 		glClear(GL_COLOR_BUFFER_BIT);
-		glcache.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, config::LinearInterpolation ? GL_LINEAR : GL_NEAREST);
-		glcache.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, config::LinearInterpolation ? GL_LINEAR : GL_NEAREST);
+		glcache.BindTexture(GL_TEXTURE_2D, framebuffer->getTexture());
+		glcache.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, picture::linear() ? GL_LINEAR : GL_NEAREST);
+		glcache.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, picture::linear() ? GL_LINEAR : GL_NEAREST);
 		float *vertices = nullptr;
 		if (gl.ofbo.shiftX != 0 || gl.ofbo.shiftY != 0)
 		{
@@ -793,7 +799,7 @@ bool OpenGLRenderer::renderLastFrame()
 			vertices = sverts;
 		}
 		glcache.Disable(GL_BLEND);
-		gl.quadDrawer->draw(framebuffer->getTexture(), config::Rotate90, true, vertices);
+		gl.quadDrawer->draw(framebuffer->getTexture(), config::Rotate90, true, vertices, nullptr, pictureShader);
 	}
 	else
 	{
@@ -804,7 +810,7 @@ bool OpenGLRenderer::renderLastFrame()
 		glClear(GL_COLOR_BUFFER_BIT);
 		glBlitFramebuffer(-gl.ofbo.shiftX, -gl.ofbo.shiftY, framebuffer->getWidth() - gl.ofbo.shiftX, framebuffer->getHeight() - gl.ofbo.shiftY,
 				dx, settings.display.height - dy, settings.display.width - dx, dy,
-				GL_COLOR_BUFFER_BIT, config::LinearInterpolation ? GL_LINEAR : GL_NEAREST);
+				GL_COLOR_BUFFER_BIT, picture::linear() ? GL_LINEAR : GL_NEAREST);
     	glBindFramebuffer(GL_FRAMEBUFFER, gl.ofbo.origFbo);
 #endif
 	}

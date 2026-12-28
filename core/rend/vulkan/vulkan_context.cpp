@@ -1118,10 +1118,14 @@ void VulkanContext::DrawFrame(vk::ImageView imageView, const vk::Extent2D& exten
 	static const float scopeColor[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
 	CommandBufferDebugScope _(commandBuffer, "DrawFrame", scopeColor);
 
-	if (config::Rotate90)
-		quadRotatePipeline->BindPipeline(commandBuffer);
-	else
-		quadPipeline->BindPipeline(commandBuffer);
+	QuadPipeline& framePipeline = config::Rotate90 ? *quadRotatePipeline : *quadPipeline;
+	const int pictureShader = picture::needsShader() ? picture::current() : 0;
+	if (framePipeline.getPicture() != pictureShader)
+	{
+		WaitIdle();
+		framePipeline.setPicture(pictureShader);
+	}
+	framePipeline.BindPipeline(commandBuffer);
 
 	int dx = 0;
 	int dy = 0;
@@ -1131,9 +1135,9 @@ void VulkanContext::DrawFrame(vk::ImageView imageView, const vk::Extent2D& exten
 	commandBuffer.setViewport(0, viewport);
 	commandBuffer.setScissor(0, vk::Rect2D(vk::Offset2D(dx, dy), vk::Extent2D(width - dx * 2, height - dy * 2)));
 	if (config::Rotate90)
-		quadRotateDrawer->Draw(commandBuffer, imageView, vtx, !config::LinearInterpolation);
+		quadRotateDrawer->Draw(commandBuffer, imageView, vtx, !picture::linear());
 	else
-		quadDrawer->Draw(commandBuffer, imageView, vtx, !config::LinearInterpolation);
+		quadDrawer->Draw(commandBuffer, imageView, vtx, !picture::linear());
 }
 
 void VulkanContext::WaitIdle() const

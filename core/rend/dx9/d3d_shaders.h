@@ -19,6 +19,7 @@
 #pragma once
 #include <unordered_map>
 #include "dxcontext.h"
+#include "rend/picture.h"
 #include "windows/dynlink.h"
 #include <d3dx9shader.h>
 
@@ -31,6 +32,9 @@ public:
 			bool clipInside, bool dithering);
 	const ComPtr<IDirect3DVertexShader9>& getVertexShader(bool gouraud);
 	const ComPtr<IDirect3DPixelShader9>& getModVolShader();
+	const ComPtr<IDirect3DVertexShader9>& getPictureVertexShader();
+	// picture: a choice of rend/picture.h that needs a shader
+	const ComPtr<IDirect3DPixelShader9>& getPicturePixelShader(int picture);
 	void term();
 
 private:
@@ -42,6 +46,8 @@ private:
 	std::unordered_map<u32, ComPtr<IDirect3DPixelShader9>> shaders;
 	ComPtr<IDirect3DVertexShader9> vertexShaders[4];
 	ComPtr<IDirect3DPixelShader9> modVolShaders[2];
+	ComPtr<IDirect3DVertexShader9> pictureVertexShader;
+	ComPtr<IDirect3DPixelShader9> picturePixelShaders[picture::Count];
 	WinLibLoader d3dx9Library;
 	decltype(D3DXCompileShader) *pD3DXCompileShader = nullptr;
 	decltype(D3DXGetVertexShaderProfile) *pD3DXGetVertexShaderProfile = nullptr;

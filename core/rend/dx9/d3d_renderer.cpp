@@ -1181,12 +1181,12 @@ void D3DRenderer::displayFramebuffer()
 
 	float shiftX, shiftY;
 	getVideoShift(shiftX, shiftY);
-	if (!config::Rotate90 && shiftX == 0 && shiftY == 0)
+	if (!config::Rotate90 && shiftX == 0 && shiftY == 0 && !picture::needsShader())
 	{
 		RECT rs { 0, 0, (long)width, (long)height };
 		RECT rd { dx, dy, settings.display.width - dx, settings.display.height - dy };
 		device->StretchRect(framebufferSurface, &rs, backbuffer, &rd,
-				config::LinearInterpolation ? D3DTEXF_LINEAR : D3DTEXF_POINT);	// This can fail if window is minimized
+				picture::linear() ? D3DTEXF_LINEAR : D3DTEXF_POINT);	// This can fail if window is minimized
 	}
 	else
 	{
@@ -1196,8 +1196,8 @@ void D3DRenderer::displayFramebuffer()
 		device->SetRenderState(D3DRS_ZENABLE, FALSE);
 		device->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
 		device->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
-		device->SetSamplerState(0, D3DSAMP_MINFILTER, config::LinearInterpolation ? D3DTEXF_LINEAR : D3DTEXF_POINT);
-		device->SetSamplerState(0, D3DSAMP_MAGFILTER, config::LinearInterpolation ? D3DTEXF_LINEAR : D3DTEXF_POINT);
+		device->SetSamplerState(0, D3DSAMP_MINFILTER, picture::linear() ? D3DTEXF_LINEAR : D3DTEXF_POINT);
+		device->SetSamplerState(0, D3DSAMP_MAGFILTER, picture::linear() ? D3DTEXF_LINEAR : D3DTEXF_POINT);
 
 		glm::mat4 identity = glm::identity<glm::mat4>();
 		glm::mat4 projection = glm::translate(glm::vec3(-1.f / settings.display.width, 1.f / settings.display.height, 0));
@@ -1229,8 +1229,16 @@ void D3DRenderer::displayFramebuffer()
 		coords[1] = coords[11] = 1.f - shiftY * 2.f / height;
 		coords[6] = coords[16] = coords[1] - 2;
 
+		if (picture::needsShader())
+		{
+			device->SetVertexShader(shaders.getPictureVertexShader());
+			device->SetVertexShaderConstantF(0, &projection[0][0], 4);
+			device->SetPixelShader(shaders.getPicturePixelShader(picture::current()));
+		}
 		device->SetTexture(0, framebufferTexture);
 		device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, coords, sizeof(float) * 5);
+		device->SetPixelShader(NULL);
+		device->SetVertexShader(NULL);
 	}
 }
 

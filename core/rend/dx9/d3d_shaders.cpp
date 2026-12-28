@@ -303,7 +303,7 @@ PSO modifierVolume(float4 uv : TEXCOORD0)
 }
 )";
 
-const char * const MacroValues[] { "0", "1", "2", "3" };
+const char * const MacroValues[] { "0", "1", "2", "3", "4" };
 
 static D3DXMACRO VertexMacros[]
 {
@@ -417,6 +417,61 @@ const ComPtr<IDirect3DPixelShader9>& D3DShaders::getModVolShader()
 	return modVolShader;
 }
 
+// c0 to c3: the rows of the projection
+static const char * const PictureVertexShader = R"(
+float4 projection[4] : register(c0);
+
+struct Vertex
+{
+	float4 pos : POSITION;
+	float2 uv : TEXCOORD0;
+};
+
+Vertex main(in Vertex v)
+{
+	Vertex o;
+	o.pos = v.pos.x * projection[0] + v.pos.y * projection[1] + v.pos.z * projection[2] + projection[3];
+	o.uv = v.uv;
+	return o;
+}
+)";
+
+static const char * const PicturePixelShader = R"(
+sampler2D tex : register(s0);
+
+float4 main(float2 uv : TEXCOORD0) : COLOR
+{
+	return float4(pictureFilter(tex2D(tex, uv).rgb, uv, fwidth(uv)), 1.0);
+}
+)";
+
+const ComPtr<IDirect3DVertexShader9>& D3DShaders::getPictureVertexShader()
+{
+	if (!pictureVertexShader)
+		pictureVertexShader = compileVS(PictureVertexShader, "main", nullptr);
+
+	return pictureVertexShader;
+}
+
+const ComPtr<IDirect3DPixelShader9>& D3DShaders::getPicturePixelShader(int picture)
+{
+	ComPtr<IDirect3DPixelShader9>& shader = picturePixelShaders[picture];
+	if (!shader)
+	{
+		D3DXMACRO macros[]
+		{
+			{ "PICTURE", MacroValues[picture] },
+			{ "vec2", "float2" },
+			{ "vec3", "float3" },
+			{ 0, 0 }
+		};
+		const std::string source = std::string(picture::ShaderSource) + PicturePixelShader;
+		shader = compilePS(source.c_str(), "main", macros);
+	}
+
+	return shader;
+}
+
 ComPtr<ID3DXBuffer> D3DShaders::compileShader(const char* source, const char* function, const char* profile, const D3DXMACRO* pDefines)
 {
 	ComPtr<ID3DXBuffer> errors;
@@ -481,6 +536,9 @@ void D3DShaders::term()
 	for (auto& shader : vertexShaders)
 		shader.reset();
 	for (auto& shader : modVolShaders)
+		shader.reset();
+	pictureVertexShader.reset();
+	for (auto& shader : picturePixelShaders)
 		shader.reset();
 	device.reset();
 }

@@ -202,7 +202,9 @@ void gui_settings_video()
         ImGui::SameLine();
         ShowHelpMarker(T("Internal render resolution. Higher is better, but more demanding on the GPU. Values higher than your display resolution (but no more than double your display resolution) can be used for supersampling, which provides high-quality antialiasing without reducing sharpness."));
 		OptionCheckbox(T("Integer Scaling"), config::IntegerScale, T("Scales the output by the maximum integer multiple allowed by the display resolution."));
-		OptionCheckbox(T("Linear Interpolation"), config::LinearInterpolation, T("Scales the output with linear interpolation. Will use nearest neighbor interpolation otherwise. Disable with integer scaling."));
+		std::array<const char *, 5> pictures{ T("Sharp"), T("Smooth"), T("Smooth with Scan Lines"), T("CRT"), T("CRT with Scan Lines") };
+		OptionComboBox(T("Picture"), config::PictureFilter, pictures.data(), pictures.size(),
+				T("How the picture is enlarged to the window. Sharp shows each dot as a block. Scan lines and CRT are drawn for the console's 480 lines and need a window of at least that height to be seen."));
 #ifndef TARGET_IPHONE
     	OptionCheckbox(T("VSync"), config::VSync, T("Synchronizes the frame rate with the screen refresh rate. Recommended"));
     	ImGui::Indent();

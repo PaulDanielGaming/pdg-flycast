@@ -97,6 +97,12 @@ public:
 		pipelineLayout.reset();
 		descSetLayout.reset();
 	}
+	// A choice of rend/picture.h that needs a shader, or 0. The device must be idle when it changes.
+	int getPicture() const { return picture; }
+	void setPicture(int picture) {
+		this->picture = picture;
+		pipeline.reset();
+	}
 	void BindPipeline(vk::CommandBuffer commandBuffer) { commandBuffer.bindPipeline(vk::PipelineBindPoint::eGraphics, GetPipeline()); }
 	vk::DescriptorSetLayout GetDescSetLayout() const { return *descSetLayout; }
 	vk::PipelineLayout GetPipelineLayout() const { return *pipelineLayout; }
@@ -122,6 +128,7 @@ private:
 	ShaderManager *shaderManager = nullptr;
 	bool rotate;
 	bool ignoreTexAlpha;
+	int picture = 0;
 };
 
 class QuadDrawer

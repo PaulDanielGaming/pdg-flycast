@@ -583,7 +583,8 @@ void DX11Renderer::displayFramebuffer()
 	y += shiftY;
 	// Keep the opaque alpha cleared above: video routing sends this buffer and receivers may blend with its alpha
 	deviceContext->OMSetBlendState(blendStates.getState(false, 0, 0, false, false), nullptr, 0xffffffff);
-	quad->draw(fbTextureView, samplers->getSampler(config::LinearInterpolation), nullptr, x, y, w, h, config::Rotate90);
+	quad->draw(fbTextureView, samplers->getSampler(picture::linear()), nullptr, x, y, w, h, config::Rotate90,
+			picture::needsShader() ? picture::current() : 0);
 #endif
 }
 

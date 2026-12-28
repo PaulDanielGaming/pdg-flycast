@@ -385,6 +385,9 @@ void main()
 {
 #if IGNORE_TEX_ALPHA == 1
 	FragColor.rgb = pushConstants.color.rgb * texture(tex, inUV).rgb;
+#if PICTURE != 0
+	FragColor.rgb = pictureFilter(FragColor.rgb, inUV, fwidth(inUV));
+#endif
 	FragColor.a = pushConstants.color.a;
 #else
 	FragColor = pushConstants.color * texture(tex, inUV);
@@ -790,10 +793,12 @@ vk::UniqueShaderModule ShaderManager::compileQuadVertexShader(bool rotate)
 	return ShaderCompiler::Compile(vk::ShaderStageFlagBits::eVertex, src.generate());
 }
 
-vk::UniqueShaderModule ShaderManager::compileQuadFragmentShader(bool ignoreTexAlpha)
+vk::UniqueShaderModule ShaderManager::compileQuadFragmentShader(bool ignoreTexAlpha, int picture)
 {
 	VulkanSource src;
 	src.addConstant("IGNORE_TEX_ALPHA", (int)ignoreTexAlpha)
+			.addConstant("PICTURE", picture)
+			.addSource(picture::ShaderSource)
 			.addSource(QuadFragmentShaderSource);
 	return ShaderCompiler::Compile(vk::ShaderStageFlagBits::eFragment,src.generate());
 }

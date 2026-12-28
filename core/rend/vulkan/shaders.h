@@ -20,6 +20,7 @@
 */
 #pragma once
 #include "vulkan.h"
+#include "rend/picture.h"
 
 #include <glm/glm.hpp>
 #include <map>
@@ -132,8 +133,16 @@ public:
 			return *quadVertexShader;
 		}
 	}
-	vk::ShaderModule GetQuadFragmentShader(bool ignoreTexAlpha)
+	// picture: a choice of rend/picture.h that needs a shader, or 0
+	vk::ShaderModule GetQuadFragmentShader(bool ignoreTexAlpha, int picture = 0)
 	{
+		if (picture != 0)
+		{
+			vk::UniqueShaderModule& shader = pictureShaders[picture];
+			if (!shader)
+				shader = compileQuadFragmentShader(true, picture);
+			return *shader;
+		}
 		if (ignoreTexAlpha)
 		{
 			if (!quadNoAlphaFragmentShader)
@@ -159,6 +168,8 @@ public:
 		quadRotateVertexShader.reset();
 		quadFragmentShader.reset();
 		quadNoAlphaFragmentShader.reset();
+		for (auto& shader : pictureShaders)
+			shader.reset();
 	}
 
 private:
@@ -177,12 +188,13 @@ private:
 	vk::UniqueShaderModule compileShader(const ModVolShaderParams& params);
 	vk::UniqueShaderModule compileModVolFragmentShader(bool divPosZ);
 	vk::UniqueShaderModule compileQuadVertexShader(bool rotate);
-	vk::UniqueShaderModule compileQuadFragmentShader(bool ignoreTexAlpha);
+	vk::UniqueShaderModule compileQuadFragmentShader(bool ignoreTexAlpha, int picture = 0);
 
 	std::map<u32, vk::UniqueShaderModule> vertexShaders;
 	std::map<u32, vk::UniqueShaderModule> fragmentShaders;
 	std::map<u32, vk::UniqueShaderModule> modVolVertexShaders;
 	vk::UniqueShaderModule modVolShaders[2];
+	vk::UniqueShaderModule pictureShaders[picture::Count];
 	vk::UniqueShaderModule quadVertexShader;
 	vk::UniqueShaderModule quadRotateVertexShader;
 	vk::UniqueShaderModule quadFragmentShader;
