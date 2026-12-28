@@ -5,6 +5,7 @@
 #include "sh4_mmr.h"
 
 #include "hw/mem/addrspace.h"
+#include "modules/perfcounter.h"
 #include "modules/mmu.h"
 #include "modules/ccn.h"
 #include "modules/modules.h"
@@ -174,6 +175,8 @@ static const char *regName(u32 paddr)
 	else
 		return it->second;
 }
+
+static PerfCounters perfCounters;
 
 //Region P4
 //Read P4
@@ -400,6 +403,8 @@ T DYNACALL ReadMem_p4mmr(u32 addr)
 		return (T)CCN_INTEVT;
 	if (likely(addr == 0xFFA0002C))
 		return (T)DMAC_CHCR(2).full;
+	if (PerfCounters::mine(addr))
+		return (T)perfCounters.read(addr);
 
 	addr &= 0x1FFFFFFF;
 	u32 map_base = addr >> 16;
@@ -478,6 +483,11 @@ void DYNACALL WriteMem_p4mmr(u32 addr, T data)
 	if (likely(addr == 0xFF00003C))
 	{
 		CCN_QACR_write<1>(addr, data);
+		return;
+	}
+	if (PerfCounters::mine(addr))
+	{
+		perfCounters.write(addr, (u32)data);
 		return;
 	}
 
