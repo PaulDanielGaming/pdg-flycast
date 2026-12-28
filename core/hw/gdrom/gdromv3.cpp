@@ -3,6 +3,8 @@
 	Overly complex implementation of a very ugly device
 */
 
+#include <cstdlib>
+static bool t_first;     // a read command has just come
 #include "gdromv3.h"
 #include "gdrom_if.h"
 #include "cfg/option.h"
@@ -768,6 +770,7 @@ static void gd_process_spi_cmd()
 				read_params.remaining_sectors = (readcmd.b[8] << 16) | (readcmd.b[9] << 8) | (readcmd.b[10]);
 			else
 				read_params.remaining_sectors = (readcmd.b[6] << 8) | readcmd.b[7];
+			t_first = true;
 			read_params.sector_type = sector_type;//yeah i know , not really many types supported...
 
 			printf_spicmd("SPI_CD_READ - Sector=%d Size=%d/%d DMA=%d",read_params.start_sector,read_params.remaining_sectors,read_params.sector_type,Features.CDRead.DMA);
@@ -1212,6 +1215,20 @@ void WriteMem_gdrom(u32 Addr, u32 data, u32 sz)
 	}
 }
 
+// test disc, from 24 s after power on: GDSLOW kB/s, GDSEEK ms for a new read command, GDSTALL "every ms,length ms": the disc stands still
+static bool testOn() { static bool on = getenv("GDSLOW") != nullptr; return on && sh4_sched_now64() > (u64)200000 * 24000; }
+static int testDelay(int ticks)
+{
+	static int rate = atoi(getenv("GDSLOW")), seek = getenv("GDSEEK") ? atoi(getenv("GDSEEK")) : 0, every = 0, len = 0, init = 0; static u64 at = 0; static u32 rs = 12345;
+	if (!init) { init = 1; if (getenv("GDSTALL")) sscanf(getenv("GDSTALL"), "%d,%d", &every, &len); at = (u64)200000 * 45000; }
+	ticks = std::max(ticks, (int)sh4CyclesForXfer(10240, rate * 1000));
+	if (t_first) { t_first = false; ticks += seek * 200000; }
+	if (every && sh4_sched_now64() >= at) {
+		rs = rs * 1103515245u + 12345u; at = sh4_sched_now64() + (u64)200000 * (len + every / 2 + (rs >> 16) % every);
+		ticks += len * 200000; printf("GDSTALL %d ms at %llu ms\n", len, (unsigned long long)(sh4_sched_now64() / 200000)); fflush(stdout);
+	}
+	return ticks;
+}
 static int getGDROMTicks()
 {
 	if (SB_GDST & 1)
@@ -1219,6 +1236,8 @@ static int getGDROMTicks()
 		if (config::FastGDRomLoad)
 			return 512;
 		u32 len = SB_GDLEN == 0 ? 0x02000000 : SB_GDLEN;
+		if (testOn())
+			return testDelay(0);
 		if (len - SB_GDLEND > 10240)
 			// Large transfers: GD-ROM transfer rate 1.8 MB/s
 			return sh4CyclesForXfer(10240, 1'800'000);

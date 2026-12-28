@@ -683,6 +683,12 @@ struct maple_sega_vmu: maple_base
 				{
 					case MFID_1_Storage:
 					{
+						{	// VMUBUSY=n,m[,q] in the environment: before every n-th phase is taken the card says "again" m times (q 1: does not answer)
+							static int every = -1, times = 0, count = 0, left = 0, quiet = 0; const u32 no = 0xFFFFFFFF;
+							if (every < 0) { every = 0; const char *e = getenv("VMUBUSY"); if (e != nullptr) sscanf(e, "%d,%d,%d", &every, &times, &quiet); }
+							if (left > 0) { if (--left > 0) return quiet ? no : MDRE_TransmitAgain; }
+							else if (every > 0 && ++count % every == 0) { left = times; printf("VMUBUSY: again %d times\n", times); fflush(stdout); return quiet ? no : MDRE_TransmitAgain; }
+						}
 						u32 bph=r32();
 						u32 Block = (SWAP32(bph))&0xffff;
 						u32 Phase = ((SWAP32(bph))>>16)&0xff;
