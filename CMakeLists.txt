@@ -166,6 +166,10 @@ if(WINDOWS_STORE)
 	endif()
 endif()
 
+# The version shown in the emulator and in the Windows file; the commit is shown beside it
+set(PDG_FLYCAST_VERSION "1.0")
+set(GIT_VERSION "v${PDG_FLYCAST_VERSION}")
+
 string(TIMESTAMP BUILD_TIMESTAMP UTC)
 configure_file("${CMAKE_CURRENT_SOURCE_DIR}/core/version.h.in" "${CMAKE_CURRENT_SOURCE_DIR}/core/version.h" @ONLY)
 
@@ -309,6 +313,10 @@ set_target_properties(${PROJECT_NAME} PROPERTIES
 if(WINDOWS_STORE)
 	set(USE_OPENGL OFF)
 	set(USE_VULKAN OFF)
+endif()
+
+if(NOT LIBRETRO AND NOT ANDROID AND NOT APPLE AND NOT NINTENDO_SWITCH AND NOT WINDOWS_STORE)
+	set_target_properties(${PROJECT_NAME} PROPERTIES OUTPUT_NAME "pdg-flycast")
 endif()
 
 set_target_properties(${PROJECT_NAME} PROPERTIES LINK_FLAGS_RELEASE -s)

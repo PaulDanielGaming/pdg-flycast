@@ -22,13 +22,13 @@ BEGIN
   BEGIN
     BLOCK "040904E4"
     BEGIN
-      VALUE "CompanyName", "Flycast Team"
-      VALUE "FileDescription", "Flycast"
+      VALUE "CompanyName", "Paul Daniel"
+      VALUE "FileDescription", APP_NAME
       VALUE "FileVersion", GIT_VERSION
-      VALUE "InternalName", "flycast"
-      VALUE "LegalCopyright", "Copyright various authors. Released under the GNU General Public License."
-      VALUE "OriginalFilename", "flycast.exe"
-      VALUE "ProductName", "Flycast is a multiplatform Sega Dreamcast, Naomi and Atomiswave emulator"
+      VALUE "InternalName", "pdg-flycast"
+      VALUE "LegalCopyright", "Copyright the Flycast authors and Paul Daniel. Released under the GNU General Public License, version 2."
+      VALUE "OriginalFilename", "pdg-flycast.exe"
+      VALUE "ProductName", APP_NAME
       VALUE "ProductVersion", GIT_VERSION
     END
   END

@@ -324,7 +324,7 @@ int main(int argc, char* argv[])
 	GetTempPathW(MAX_PATH + 1, tempDir);
 
 	static google_breakpad::CustomInfoEntry custom_entries[] = {
-			google_breakpad::CustomInfoEntry(L"prod", L"Flycast"),
+			google_breakpad::CustomInfoEntry(L"prod", L"" APP_NAME),
 			google_breakpad::CustomInfoEntry(L"ver", L"" GIT_VERSION),
 	};
 	google_breakpad::CustomClientInfo custom_info = { custom_entries, std::size(custom_entries) };

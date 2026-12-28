@@ -1,0 +1,93 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  windows:
+    name: Windows x64
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: 'msys2 {0}'
+    steps:
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          install: git
+          pacboy: ccache:p cmake:p libcdio:p lua:p ninja:p toolchain:p
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - uses: actions/cache@v6
+        with:
+          path: ${{ github.workspace }}/.ccache
+          key: windows-${{ github.sha }}
+          restore-keys: windows-
+      - name: Build
+        run: |
+          export CCACHE_DIR="$(cygpath "$GITHUB_WORKSPACE")/.ccache"
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DUSE_LIBCDIO=ON -DUSE_HOST_SDL=OFF -DUSE_BREAKPAD=OFF
+          cmake --build build
+          mkdir out && cp build/pdg-flycast.exe LICENSE out/ && strip out/pdg-flycast.exe
+          ldd out/pdg-flycast.exe | grep -i mingw64 && exit 1 || true
+      - name: Start it
+        shell: powershell
+        run: |
+          $f = Get-Item out\pdg-flycast.exe
+          $f.VersionInfo | Format-List ProductName, FileDescription, FileVersion, OriginalFilename
+          if ($f.VersionInfo.ProductName -ne 'PDG Flycast') { throw 'name in the file is wrong' }
+          New-Item -ItemType Directory run | Out-Null; Copy-Item out\pdg-flycast.exe run\
+          Set-Content run\emu.cfg "[config]`npvr.rend = 2`n"
+          $p = Start-Process run\pdg-flycast.exe -WorkingDirectory run -PassThru
+          Start-Sleep 12; $p.Refresh()
+          if ($p.HasExited) { Get-Content run\*.log -ErrorAction SilentlyContinue; throw "it stopped with code $($p.ExitCode)" }
+          "Window: '$($p.MainWindowTitle)'"
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          [System.Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $i.Save("$PWD\screen.png")
+          if ($p.MainWindowTitle -notlike 'PDG Flycast*') { throw 'name in the window is wrong' }
+          Stop-Process $p
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: windows-start-test
+          path: screen.png
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pdg-flycast-windows-x64
+          path: out
+
+  linux:
+    name: Linux x64
+    runs-on: ubuntu-22.04
+    steps:
+      - run: |
+          sudo apt-get update
+          sudo apt-get -y install ccache ninja-build libasound2-dev libpulse-dev libgl1-mesa-dev liblua5.3-dev libudev-dev libzip-dev libcurl4-openssl-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxkbcommon-dev
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/ccache
+          key: linux-${{ github.sha }}
+          restore-keys: linux-
+      - name: Unit tests
+        run: |
+          cmake -B build-test -G Ninja -DCMAKE_BUILD_TYPE=Release -DENABLE_CTEST=ON -DUSE_BREAKPAD=OFF
+          cmake --build build-test
+          ./build-test/pdg-flycast
+      - name: Build
+        run: |
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DUSE_BREAKPAD=OFF
+          cmake --build build
+          mkdir out && cp build/pdg-flycast LICENSE out/ && strip out/pdg-flycast
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pdg-flycast-linux-x64
+          path: out
