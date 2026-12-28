@@ -351,6 +351,7 @@ using OptionString = Option<std::string>;
 
 extern Option<bool> DynarecEnabled;
 extern Option<bool> StrictTiming;	// console timing, see hw/sh4/strict.h
+extern Option<int> DriveTiming;		// with console timing, 0: 1.8 MB/s, 1: GDEMU, 2: GD-ROM drive (hw/gdrom/drivetime.h)
 #ifndef LIBRETRO
 extern Option<int> Sh4Clock;
 #endif

@@ -1068,10 +1068,9 @@ void ChannelEx::StepDecodeSample(u32 CA)
 	if constexpr (!Last && (PCMS == PCM16 || PCMS == PCM8 || PCMS == NOISE))
 		return;
 
-	u32 next_addr = CA + 1;
-	const u32 lea = PCMS == ADPCM_STREAM ? loop.alignedLEA : loop.LEA;
-	if (next_addr >= lea && lea > loop.LSA)
-		next_addr = loop.LSA;
+	// The chip blends towards the next sample in memory. At the end of a loop that is the one after the buffer, not the one at LSA:
+	// a program that streams keeps a copy of its first sample there.
+	const u32 next_addr = CA + 1;
 
 	SampleType s0, s1;
 	switch(PCMS)
@@ -1126,13 +1125,7 @@ void ChannelEx::StepDecodeSample(u32 CA)
 			adpcm.last_quant = q;
 			if constexpr (Last)
 			{
-				SampleType prev = s0;
-				if (PCMS == ADPCM && next_addr == loop.LSA && adpcm.in_loop)
-				{
-					q = adpcm.loopstart_quant;
-					prev = adpcm.loopstart_prev_sample;
-				}
-				s1 = DecodeADPCM(ad2, prev, q);
+				s1 = DecodeADPCM(ad2, s0, q);
 			}
 			else {
 				s1 = 0;

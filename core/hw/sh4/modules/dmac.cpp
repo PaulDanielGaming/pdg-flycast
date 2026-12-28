@@ -12,10 +12,86 @@
 #include "dmac.h"
 #include "hw/sh4/sh4_interrupts.h"
 #include "hw/holly/holly_intc.h"
+#include "hw/sh4/bus.h"
+#include "hw/sh4/sh4_sched.h"
 
 DMACRegisters dmac;
 
+// With console timing a transfer takes its time and has the bus in windows (figures from accucast, docs/sh4-timing.md, measured on a console).
+// The data moves when the transfer ends, which is also when its registers and its interrupt say so.
+static int ch2Sched = -1;
+static int manualSched[4] = { -1, -1, -1, -1 };
+static constexpr int Ch2Start = 19, Ch2Line = 8, Ch2Group = 8, Ch2Gap = 28, Ch2End = 13, Ch2Turn = 11;
+static constexpr int ManualStart = 4, ManualLine = 46, ManualUnit = 24, ManualEnd = 4;
+
+static void ch2Transfer();
+static void manualTransfer(u32 ch);
+
+static int ch2Done(int tag, int cycles, int jitter, void *arg)
+{
+	// put back by the program's own accesses
+	const int later = bus.dmaPutBack();
+	if (later > 0)
+		return later;
+	ch2Transfer();
+	return 0;
+}
+
+static int manualDone(int tag, int cycles, int jitter, void *arg)
+{
+	const int later = bus.dmaPutBack();
+	if (later > 0)
+		return later;
+	manualTransfer(tag);
+	return 0;
+}
+
+// Ends what is under way at once: a state being saved holds no transfer
+void DMAC_Finish()
+{
+	if (ch2Sched != -1 && sh4_sched_is_scheduled(ch2Sched))
+	{
+		sh4_sched_request(ch2Sched, -1);
+		ch2Transfer();
+	}
+	for (u32 ch = 0; ch < 4; ch++)
+		if (manualSched[ch] != -1 && sh4_sched_is_scheduled(manualSched[ch]))
+		{
+			sh4_sched_request(manualSched[ch], -1);
+			manualTransfer(ch);
+		}
+}
+
+// Asks for the end of a transfer, from the clock the program is at
+static void endAt(int sched, u64 t)
+{
+	const u64 now = sh4_sched_now64();
+	sh4_sched_request(sched, (int)std::min<u64>(t > now ? t - now : 0, SH4_MAIN_CLOCK));
+}
+
 void DMAC_Ch2St()
+{
+	if (!bus.on)
+	{
+		ch2Transfer();
+		return;
+	}
+	const u32 lines = SB_C2DLEN / 32;
+	std::deque<std::pair<u64, u64>> windows;
+	u64 t = bus.now() + Ch2Start;
+	for (u32 done = 0; done < lines; done += Ch2Group)
+	{
+		if (done != 0)
+			t += Ch2Gap;
+		const u64 end = t + std::min<u32>(Ch2Group, lines - done) * Ch2Line;
+		windows.emplace_back(t, end);
+		t = end;
+	}
+	bus.dmaBegin(std::move(windows), Ch2Turn);
+	endAt(ch2Sched, t + Ch2End);
+}
+
+static void ch2Transfer()
 {
 	u32 dmaor = DMAC_DMAOR.full;
 
@@ -121,6 +197,30 @@ static void WriteCHCR(u32 addr, u32 data)
 
 	if (DMAC_CHCR(ch).TE == 0 && DMAC_CHCR(ch).DE && DMAC_DMAOR.DME)
 	{
+		if (bus.on && DMAC_CHCR(ch).RS == 4)
+		{
+			const u32 units = DMAC_DMATCR(ch) == 0 ? 0x1000000 : DMAC_DMATCR(ch);
+			const int each = DMAC_CHCR(ch).TS == 4 ? ManualLine : ManualUnit;
+			const u64 start = bus.now() + ManualStart;
+			const u64 end = start + (u64)units * each;
+			std::deque<std::pair<u64, u64>> windows;
+			if (DMAC_CHCR(ch).TM != 0)
+				// burst: the bus is the DMA's until the end
+				windows.emplace_back(start, end);
+			else
+				for (u32 i = 0; i < std::min(units, 0x10000u); i++)
+					windows.emplace_back(start + (u64)i * each, start + (u64)(i + 1) * each);
+			bus.dmaBegin(std::move(windows), 0);
+			endAt(manualSched[ch], end + ManualEnd);
+			return;
+		}
+		manualTransfer(ch);
+	}
+}
+
+static void manualTransfer(u32 ch)
+{
+	{
 		if (DMAC_CHCR(ch).RS == 4)
 		{
 			DEBUG_LOG(SH4, "DMAC: Manual DMA ch:%d TS:%d src: %08X dst: %08X len: %08X SM: %d, DM: %d", ch, DMAC_CHCR(ch).TS,
@@ -222,6 +322,12 @@ static void WriteCHCR(u32 addr, u32 data)
 void DMACRegisters::init()
 {
 	super::init();
+	if (ch2Sched == -1)
+	{
+		ch2Sched = sh4_sched_register(0, ch2Done);
+		for (int ch = 0; ch < 4; ch++)
+			manualSched[ch] = sh4_sched_register(ch, manualDone);
+	}
 
 	//DMAC SAR0 0xFFA00000 0x1FA00000 32 Undefined Undefined Held Held Bclk
 	setRW<DMAC_SAR0_addr>();

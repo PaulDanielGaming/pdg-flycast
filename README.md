@@ -2,7 +2,13 @@
 
 A Sega Dreamcast emulator based on [Flycast](https://github.com/flyinghead/flycast) by flyinghead and the Flycast contributors.
 
-It has two uses. For playing, it is Flycast. For testing homebrew, a second mode counts the console's time: the SH4's pipeline and caches, main memory by bank and open row, and the bus.
+It has two uses. For playing, it is Flycast with five choices for how the picture is enlarged. For testing homebrew, Console Timing counts the console's time: the SH4's pipeline and caches, main memory by bank and open row, DMA on the bus and the drive.
+
+## Settings
+
+- Picture (Settings, Video): Sharp, Smooth, Smooth with Scan Lines, CRT or CRT with Scan Lines.
+- Console Timing (Settings, Advanced): off for playing. It uses the interpreter and runs slower than a console.
+- Drive (Settings, Advanced): the speed of the drive with Console Timing. 1.8 MB/s, GDEMU or GD-ROM Drive.
 
 ## Base
 
@@ -22,6 +28,10 @@ cmake --build build
 ```
 
 The program is `build/pdg-flycast`. No BIOS files or games are included.
+
+## Credits
+
+Flycast is by flyinghead and its contributors. Bus, DMA and GDEMU times come from [accucast](https://github.com/beigeceleron/accucast) by beigeceleron (MIT licence), which measured them on a console.
 
 ## Licence
 

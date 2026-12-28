@@ -2,6 +2,7 @@
 #include "hw/hwreg.h"
 
 void DMAC_Ch2St();
+void DMAC_Finish();
 
 #define DMAOR_MASK	0xFFFF8201
 

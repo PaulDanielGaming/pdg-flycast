@@ -9,6 +9,12 @@ static bool t_first;     // a read command has just come
 #include "gdrom_if.h"
 #include "cfg/option.h"
 #include "hw/sh4/strict.h"
+#include "drivetime.h"
+
+static DriveTime driveTime;
+static int pio_schid = -1;		// a piece of a read by PIO is waited for
+static bool pioReady;
+static u32 pioTaken;
 #include "hw/holly/holly_intc.h"
 #include "hw/holly/sb.h"
 #include "hw/sh4/modules/dmac.h"
@@ -255,6 +261,14 @@ static void gd_set_state(gd_states state)
 				from step 7. 
 				*/
 				GDStatus.BSY=1;
+				if (DriveTime::on() && !pioReady)
+				{
+					GDStatus.DRQ = 0;
+					driveTime.taken(pioTaken);
+					pioTaken = 0;
+					sh4_sched_request(pio_schid, driveTime.wait());
+					break;
+				}
 
 				u32 sector_count = read_params.remaining_sectors;
 				gd_states next_state=gds_pio_end;
@@ -263,6 +277,15 @@ static void gd_set_state(gd_states state)
 				if (sector_count > maxSectors) {
 					sector_count = maxSectors;
 					next_state = gds_readsector_pio;
+				}
+				if (DriveTime::on())
+				{
+					const u32 piece = driveTime.piece() / read_params.sector_type;
+					if (sector_count > piece) {
+						sector_count = piece;
+						next_state = gds_readsector_pio;
+					}
+					pioTaken = sector_count * read_params.sector_type;
 				}
 
 				u16 *buffer = pio_buff.fill(sector_count * read_params.sector_type);
@@ -772,6 +795,8 @@ static void gd_process_spi_cmd()
 			else
 				read_params.remaining_sectors = (readcmd.b[6] << 8) | readcmd.b[7];
 			t_first = true;
+			driveTime.start(read_params.start_sector, read_params.remaining_sectors, sector_type);
+			pioTaken = 0;
 			read_params.sector_type = sector_type;//yeah i know , not really many types supported...
 
 			printf_spicmd("SPI_CD_READ - Sector=%d Size=%d/%d DMA=%d",read_params.start_sector,read_params.remaining_sectors,read_params.sector_type,Features.CDRead.DMA);
@@ -1243,6 +1268,11 @@ static int getGDROMTicks()
 		u32 len = SB_GDLEN == 0 ? 0x02000000 : SB_GDLEN;
 		if (testOn())
 			return testDelay(0);
+		if (DriveTime::on())
+		{
+			const u32 bytes = std::min(driveTime.piece(), len - SB_GDLEND);
+			return std::max(driveTime.wait() + DriveTime::transfer(bytes), SH4_TIMESLICE);
+		}
 		if (len - SB_GDLEND > 10240)
 			// Large transfers: GD-ROM transfer rate 1.8 MB/s
 			return sh4CyclesForXfer(10240, 1'800'000);
@@ -1285,7 +1315,7 @@ static int GDRomschd(int tag, int cycles, int jitter, void *arg)
 		//make sure we don't underrun the cache :)
 		len = std::min(len, dma_buff.getSize());
 
-	len = std::min(len, (u32)10240);
+	len = std::min(len, DriveTime::on() && !testOn() ? driveTime.piece() : 10240u);
 	// do we need to do this for GDROM DMA?
 	if (0x8201 != (DMAC_DMAOR.full & DMAOR_MASK))
 	{
@@ -1319,6 +1349,8 @@ static int GDRomschd(int tag, int cycles, int jitter, void *arg)
 
 	SB_GDLEND = (SB_GDLEND + len_backup) & 0x01ffffe0;
 	SB_GDSTARD += len_backup;
+	if (DriveTime::on())
+		driveTime.taken(len_backup);
 
 	if (SB_GDLEND == SB_GDLEN)
 	{
@@ -1331,6 +1363,27 @@ static int GDRomschd(int tag, int cycles, int jitter, void *arg)
 		gd_set_state(gds_procpacketdone);
 
 	return getGDROMTicks();
+}
+
+static int pioPiece(int tag, int cycles, int jitter, void *arg)
+{
+	if (gd_state == gds_readsector_pio)
+	{
+		pioReady = true;
+		gd_set_state(gds_readsector_pio);
+		pioReady = false;
+	}
+	return 0;
+}
+
+// Hands over at once what is waited for: a state being saved holds no waiting piece
+void gdrom_finish()
+{
+	if (pio_schid != -1 && sh4_sched_is_scheduled(pio_schid))
+	{
+		sh4_sched_request(pio_schid, -1);
+		pioPiece(0, 0, 0, nullptr);
+	}
 }
 
 //DMA Start
@@ -1374,6 +1427,7 @@ static void GDROM_DmaEnable(u32 addr, u32 data)
 void gdrom_reg_Init()
 {
 	gdrom_schid = sh4_sched_register(0, &GDRomschd);
+	pio_schid = sh4_sched_register(0, &pioPiece);
 	gd_disc_change();
 }
 
@@ -1381,6 +1435,8 @@ void gdrom_reg_Term()
 {
 	sh4_sched_unregister(gdrom_schid);
 	gdrom_schid = -1;
+	sh4_sched_unregister(pio_schid);
+	pio_schid = -1;
 }
 
 void gdrom_reg_Reset(bool hard)

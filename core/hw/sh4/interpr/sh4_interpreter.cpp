@@ -20,20 +20,41 @@ Sh4ICache icache;
 Sh4OCache ocache;
 Sh4Interpreter *Sh4Interpreter::Instance;
 
+#include <algorithm>
 #include "sb.h"
 
 template<bool Strict>
 void Sh4Interpreter::execute(u16 op)
 {
-	const u32 pc = ctx->pc - 2;
-	if (ctx->sr.FD == 1 && OpDesc[op]->IsFloatingPoint())
-		throw SH4ThrownException(ctx->pc - 2, Sh4Ex_FpuDisabled);
-	OpPtr[op](ctx, op);
 	if constexpr (Strict)
 	{
 		if (sb_on < 0) sb_on = getenv("PIPE") ? atoi(getenv("PIPE")) : 1;
-		if (sb_on) { sh4cycles.addCycles(sb_count(op, pc)); return; }
+		const u64 now = bus.now();
+		u64 issue = now;
+		if (sb_on)
+		{
+			issue = sb_issue(op, ctx->pc - 2, now);
+			sh4cycles.addCycles((int)(issue - now));
+		}
+		if (ctx->sr.FD == 1 && OpDesc[op]->IsFloatingPoint())
+			throw SH4ThrownException(ctx->pc - 2, Sh4Ex_FpuDisabled);
+		bus.begin();
+		// a branch runs its delay slot from here: what that takes is counted there
+		const sb_op *me = sb_last;
+		const u64 own = bus.now();
+		OpPtr[op](ctx, op);
+		if (sb_on)
+		{
+			if (sb_last == me)
+				sh4cycles.addCycles((int)(sb_done(own, (int)(bus.now() - own)) - bus.now()));
+		}
+		else
+			sh4cycles.executeCycles(op);
+		return;
 	}
+	if (ctx->sr.FD == 1 && OpDesc[op]->IsFloatingPoint())
+		throw SH4ThrownException(ctx->pc - 2, Sh4Ex_FpuDisabled);
+	OpPtr[op](ctx, op);
 	sh4cycles.executeCycles(op);
 }
 
@@ -94,6 +115,7 @@ void Sh4Interpreter::runLoop()
 					if constexpr (Strict)
 					{
 						const u32 pc0 = ctx->pc; const int c0 = ctx->cycle_counter;
+						bus.fetchFrom = sb_branch != 0 && pc0 != sb_pc + 2 ? sb_brt : bus.now();
 						u32 op = ReadNexOp();
 						const int c1 = ctx->cycle_counter; const u32 r0 = g_prof_dread, w0 = g_prof_dwb;
 						execute<Strict>(op);
@@ -191,6 +213,7 @@ void Sh4Interpreter::Reset(bool hard)
 	ctx->fpscr.full = 0x00040001;
 	ctx->old_fpscr = ctx->fpscr;
 
+	bus.restart();
 	icache.Reset(hard);
 	ocache.Reset(hard);
 	sh4cycles.reset();
@@ -208,6 +231,7 @@ bool Sh4Interpreter::IsCpuRunning()
 void Sh4Interpreter::ExecuteDelayslot()
 {
 	try {
+		bus.fetchFrom = bus.now();
 		u32 op = ReadNexOp();
 
 		ExecuteOpcode(op);
@@ -228,6 +252,7 @@ void Sh4Interpreter::ExecuteDelayslot_RTE()
 		// the MD bit is accessed after modification.
 		// The other bits—S, T, M, Q, FD, BL, and RB—after modification are used for delay slot
 		// instruction execution. The STC and STC.L SR instructions access all SR bits after modification.
+		bus.fetchFrom = bus.now();
 		u32 op = ReadNexOp();
 		// Now restore all SR bits
 		ctx->sr.setFull(ctx->ssr);

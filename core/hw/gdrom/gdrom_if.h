@@ -2,6 +2,7 @@
 #include "types.h"
 
 void gdrom_reg_Init();
+void gdrom_finish();
 void gdrom_reg_Term();
 void gdrom_reg_Reset(bool hard);
 

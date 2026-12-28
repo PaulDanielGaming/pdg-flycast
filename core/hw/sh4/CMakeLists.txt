@@ -34,6 +34,8 @@ target_sources(${PROJECT_NAME} PRIVATE
         modules/ubc.cpp
         modules/wince.h
         sh4_cache.h
+        bus.cpp
+        bus.h
         sh4_cycles.cpp
         sh4_cycles.h
         sh4_core.h
@@ -52,4 +54,5 @@ target_sources(${PROJECT_NAME} PRIVATE
         sh4_rom.h
         sh4_sched.cpp
         sh4_sched.h
+        strict.h
         storeq.cpp)

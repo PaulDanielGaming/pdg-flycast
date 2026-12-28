@@ -44,6 +44,12 @@ static void gui_settings_advanced()
 
 		OptionCheckbox(T("Console Timing"), config::StrictTiming,
 				T("For testing homebrew. Counts the time of the SH4's pipeline, its caches, main memory and the bus as on a console. Uses the interpreter whatever the CPU mode, and runs slower than a console."));
+		{
+			DisabledScope scope(!config::StrictTiming);
+			std::array<const char *, 3> drives{ T("1.8 MB/s"), T("GDEMU"), T("GD-ROM Drive") };
+			OptionComboBox(T("Drive"), config::DriveTiming, drives.data(), drives.size(),
+					T("The drive with console timing. GDEMU is measured on a console. The GD-ROM drive goes by its published speed and access time."));
+		}
 
 		OptionSlider(T("SH4 Clock"), config::Sh4Clock, 100, 300,
 				T("Over/Underclock the main SH4 CPU. Default is 200 MHz. Other values may crash, freeze or trigger unexpected nuclear reactions."),

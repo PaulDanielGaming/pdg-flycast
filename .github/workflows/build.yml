@@ -33,6 +33,10 @@ jobs:
           cmake --build build
           mkdir out && cp build/pdg-flycast.exe LICENSE out/ && strip out/pdg-flycast.exe
           ldd out/pdg-flycast.exe | grep -i mingw64 && exit 1 || true
+      - name: Picture choices on DirectX 11
+        run: |
+          g++ -O2 -static -o picture_dx11.exe tests/windows/picture_dx11.cpp -ld3d11 -ld3dcompiler_47 -ldxgi
+          ./picture_dx11.exe core/rend/dx11/dx11_shaders.cpp core/rend/picture.h
       - name: Start it
         shell: powershell
         run: |
@@ -68,7 +72,8 @@ jobs:
     steps:
       - run: |
           sudo apt-get update
-          sudo apt-get -y install ccache ninja-build libasound2-dev libpulse-dev libgl1-mesa-dev liblua5.3-dev libudev-dev libzip-dev libcurl4-openssl-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxkbcommon-dev
+          sudo apt-get -y install ccache ninja-build libasound2-dev libpulse-dev libgl1-mesa-dev liblua5.3-dev libudev-dev libzip-dev libcurl4-openssl-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxkbcommon-dev locales
+          sudo locale-gen fr_FR.UTF-8
       - uses: actions/checkout@v7
         with:
           submodules: recursive

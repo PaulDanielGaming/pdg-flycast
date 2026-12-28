@@ -10,6 +10,7 @@
 #include "hw/pvr/pvr.h"
 #include "hw/sh4/sh4_sched.h"
 #include "hw/sh4/sh4_mmr.h"
+#include "hw/sh4/modules/dmac.h"
 #include "reios/reios.h"
 #include "hw/naomi/naomi.h"
 #include "hw/naomi/naomi_cart.h"
@@ -20,6 +21,9 @@
 
 void dc_serialize(Serializer& ser)
 {
+	DMAC_Finish();
+	gdrom_finish();
+
 	aica::serialize(ser);
 
 	sb_serialize(ser);

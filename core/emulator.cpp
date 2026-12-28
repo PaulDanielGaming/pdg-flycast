@@ -49,6 +49,7 @@
 #endif
 #include "hw/sh4/sh4_interpreter.h"
 #include "hw/sh4/strict.h"
+#include "hw/sh4/bus.h"
 #include "hw/sh4/dyna/ngen.h"
 #include "oslib/i18n.h"
 
@@ -924,6 +925,7 @@ void Emulator::loadstate(Deserializer& deser)
 	memwatch::reset();
 
 	dc_deserialize(deser);
+	bus.restart();
 
 	mmu_set_state();
 	getSh4Executor()->ResetCache();

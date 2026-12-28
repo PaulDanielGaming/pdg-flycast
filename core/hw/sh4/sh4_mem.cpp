@@ -15,6 +15,8 @@
 
 #include "sh4_cache.h"
 #include "strict.h"
+#include "bus.h"
+#include <cstdlib>
 
 //main system mem
 RamRegion mem_b;
@@ -293,7 +295,13 @@ bool strict::on;
 
 void strict::update()
 {
+	const bool wasOn = on;
 	on = config::StrictTiming;
+	static const bool model = getenv("BUS") == nullptr || atoi(getenv("BUS")) != 0;
+	bus.init(&p_sh4rcb->cntx);
+	bus.on = on && model;
+	if (bus.on && !wasOn)
+		bus.restart();
 }
 
 void SetMemoryHandlers()

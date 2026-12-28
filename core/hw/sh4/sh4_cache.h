@@ -24,6 +24,7 @@
 #include "hw/sh4/sh4_if.h"
 #include "serialize.h"
 #include "sh4_cycles.h"
+#include "bus.h"
 
 static bool cachedArea(u32 area)
 {
@@ -74,7 +75,10 @@ public:
 		if (err != MmuError::NONE)
 			mmu_raise_exception(err, address, MMU_TT_IREAD);
 		if (!cacheOn) {
-			sh4cycles.addReadAccessCycles(physAddr, 2);
+			if (bus.on)
+				bus.fetchWord(physAddr);
+			else
+				sh4cycles.addReadAccessCycles(physAddr, 2);
 			return addrspace::readt<u16>(physAddr);
 		}
 
@@ -98,7 +102,10 @@ public:
 				for (int i = 0; i < 32; i += 4)
 					*p++ = addrspace::read32(line_addr + i);
 			}
-			sh4cycles.addReadAccessCycles(physAddr, 32);
+			if (bus.on)
+				bus.fetchLine(physAddr);
+			else
+				sh4cycles.addReadAccessCycles(physAddr, 32);
 		}
 
 		return *(u16*)&line.data[physAddr & 0x1f];
@@ -260,7 +267,10 @@ public:
 			mmu_raise_exception(err, address, MMU_TT_DREAD);
 
 		if (!cacheOn) {
-			sh4cycles.addReadAccessCycles(physAddr, sizeof(T));
+			if (bus.on)
+				busAccess(physAddr, sizeof(T), false);
+			else
+				sh4cycles.addReadAccessCycles(physAddr, sizeof(T));
 			return addrspace::readt<T>(physAddr);
 		}
 
@@ -272,12 +282,16 @@ public:
 		if (!line.valid || tag != line.address)
 		{
 			// miss
+			if (bus.on)
+				bus.fill(Sh4Bus::Load, physAddr, victim(index, line));
 			if (line.dirty && line.valid)
 				// write-back needed
 				doWriteBack(index, line);
 			line.address = tag;
 			readCacheLine(physAddr, line);
 		}
+		else if (bus.on)
+			bus.hit(physAddr, false);
 		else if (index == pfIndex)
 			pfWait();
 
@@ -296,7 +310,10 @@ public:
 
 		if (!cacheOn)
 		{
-			addWriteThroughCycles(physAddr, sizeof(T));
+			if (bus.on)
+				busAccess(physAddr, sizeof(T), true);
+			else
+				addWriteThroughCycles(physAddr, sizeof(T));
 			addrspace::writet<T>(physAddr, data);
 			return;
 		}
@@ -311,6 +328,14 @@ public:
 			// miss and copy-back => read cache line
 			if (copyBack)
 			{
+				if (bus.on)
+				{
+					const u32 v = victim(index, line);
+					if (!g_movca)
+						bus.fill(Sh4Bus::Store, physAddr, v);
+					else if (v != ~0u)
+						bus.writeBack(v, 2);
+				}
 				if (line.dirty && line.valid)
 					// write-back needed
 					doWriteBack(index, line);
@@ -319,11 +344,18 @@ public:
 				else readCacheLine(physAddr, line);
 			}
 		}
-		else if (index == pfIndex) { pfWait(); goto hit; }
-		else hit: if (!copyBack)
+		else
 		{
-			// hit and write-through => update cache
-			*(T*)&line.data[physAddr & 0x1f] = data;
+			if (bus.on)
+			{
+				if (copyBack)
+					bus.hit(physAddr, true);
+			}
+			else if (index == pfIndex)
+				pfWait();
+			if (!copyBack)
+				// hit and write-through => update cache
+				*(T*)&line.data[physAddr & 0x1f] = data;
 		}
 		if (copyBack)
 		{
@@ -335,7 +367,10 @@ public:
 		{
 			// write-through => update main ram
 			addrspace::writet<T>(physAddr, data);
-			addWriteThroughCycles(physAddr, sizeof(T));
+			if (bus.on)
+				bus.write(physAddr, sizeof(T));
+			else
+				addWriteThroughCycles(physAddr, sizeof(T));
 		}
 	}
 
@@ -356,8 +391,21 @@ public:
 		cache_line& line = lines[index];
 		const u32 tag = (physAddr >> 10) & 0x7ffff;
 		if (!line.valid || tag != line.address)
+		{
+			if (bus.on)
+				bus.cacheOp(physAddr, false, 2);
 			return;
-		if (write_back && line.dirty)
+		}
+		const bool out = write_back && line.dirty;
+		if (bus.on)
+		{
+			bus.cacheOp(physAddr, true, 0);
+			if (out)
+				bus.writeBack(victim(index, line), 0);
+			else if (write_back)
+				bus.cacheOpClean();
+		}
+		if (out)
 			doWriteBack(index, line);
 		line.valid = !invalidate;
 		line.dirty = false;
@@ -380,6 +428,8 @@ public:
 		const u32 tag = (physAddr >> 10) & 0x7ffff;
 		if (line.valid && tag == line.address)
 			return;
+		if (bus.on)
+			bus.fill(Sh4Bus::Prefetch, physAddr, victim(index, line));
 		if (line.valid && line.dirty)
 			doWriteBack(index, line);
 		line.address = tag;
@@ -514,7 +564,8 @@ private:
 			for (int i = 0; i < 32; i += 4)
 				*p++ = addrspace::read32(line_addr + i);
 		}
-		if (pfOn) { pfReady = sh4cycles.now() + sh4cycles.readAccessCycles(address, 32); PROF_COUNT(g_prof_dpref); }
+		if (bus.on) PROF_COUNT(*(pfOn ? &g_prof_dpref : &g_prof_dread));
+		else if (pfOn) { pfReady = sh4cycles.now() + sh4cycles.readAccessCycles(address, 32); PROF_COUNT(g_prof_dpref); }
 		else { pfWait(); sh4cycles.addReadAccessCycles(address, 32); PROF_COUNT(g_prof_dread); }
 	}
 
@@ -532,7 +583,8 @@ private:
 			for (int i = 0; i < 32; i += 4)
 				addrspace::write32(line_addr + i, *p++);
 		}
-		addWriteBackCycles(line_addr);
+		if (!bus.on)
+			addWriteBackCycles(line_addr);
 		PROF_COUNT(g_prof_dwb);
 	}
 
@@ -602,6 +654,30 @@ private:
 
 		}
 		return MmuError::NONE;
+	}
+
+	// The address of the dirty line that a miss puts out, ~0: none
+	static u32 victim(u32 index, const cache_line& line) {
+		return line.valid && line.dirty ? (line.address << 10) | ((index & 0x1f) << 5) : ~0u;
+	}
+
+	// An access without the cache, with the bus model
+	static void busAccess(u32 addr, u32 size, bool write)
+	{
+		if ((addr >> 29) != 7)
+		{
+			if (write)
+				bus.write(addr, size);
+			else
+				bus.read(addr, size);
+		}
+		else if ((addr & 0xfc000000) == 0xe0000000)
+		{
+			if (write)
+				bus.queueStore((addr >> 5) & 1);
+		}
+		else
+			bus.onChip(addr, size, write);
 	}
 
 	bool pfOn = false; u64 pfReady = 0; u32 pfIndex = ~0u;

@@ -1149,6 +1149,11 @@ sh4op(i0000_nnnn_1000_0011)
 
 	if ((Dest >> 26) == 0x38) // Store Queue
 	{
+		if (bus.on)
+		{
+			const int queue = (Dest >> 5) & 1;
+			bus.queueFlush(queue, ((queue ? CCN_QACR1.Area : CCN_QACR0.Area) << 26) | (Dest & 0x03ffffe0));
+		}
 		ctx->doSqWrite(Dest, ctx);
 	}
 	else if (strict::on)
@@ -1830,6 +1835,8 @@ sh4op(i1100_1111_iiii_iiii)
 sh4op(i0100_nnnn_0001_1011)
 {
 	u32 n = GetN(op);
+	if (bus.on)
+		bus.tas(ctx->r[n]);
 	u8 val = (u8)ReadMem8(ctx->r[n]);
 
 	u32 srT;

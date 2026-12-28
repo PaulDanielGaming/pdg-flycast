@@ -1,0 +1,102 @@
+// The bus with console timing: what each access costs and who waits for whom. One access at a time has the bus; a read holds the program until its data is back,
+// a write only until it is under way. Main memory is four banks with one open row of 2 KB each. A DMA has the bus in windows and lets one access in between two.
+// The figures are measured on a console and come from accucast (docs/sh4-timing.md, MIT licence, https://github.com/beigeceleron/accucast).
+// To them come two extras for main memory, fitted to a program recorded from a console (ROWX and LINEX, bus.cpp).
+// Times are SH4 clocks from power on. BUS=0 in the environment: the fixed times of sh4_cycles.cpp instead.
+#pragma once
+#include "types.h"
+#include "sh4_if.h"
+#include "sh4_sched.h"
+#include <deque>
+#include <utility>
+
+class Sh4Bus
+{
+public:
+	enum Miss { Load, Store, Prefetch };
+
+	bool on = false;		// console timing with this model
+	u64 fetchFrom = 0;		// the clock the fetch now made began in
+
+	void init(Sh4Context *ctx) { this->ctx = ctx; }
+	// The clock has been set back or forward (a reset, a loaded state): start again at the next instruction
+	void restart() { stale = true; }
+	u64 now() const { return sh4_sched_now64() + SH4_TIMESLICE - ctx->cycle_counter; }
+	// The instruction that issues in this clock makes the accesses that follow
+	void begin() {
+		if (stale)
+			reset();
+		issue = now();
+		held = 0;
+		locked = false;
+	}
+	// How long the instruction has been held since begin()
+	int waited() const { return held; }
+
+	void read(u32 addr, u32 size);
+	void write(u32 addr, u32 size);
+	// A line written back by OCBWB or OCBP (hold 0) or put out by movca.l (hold 2)
+	void writeBack(u32 addr, int hold);
+	// The data cache reads a line; victim: the address of the dirty line it replaces, or ~0
+	void fill(Miss why, u32 addr, u32 victim);
+	// An access to a line that is in the data cache
+	void hit(u32 addr, bool store) {
+		if (settle > issue + 2 && !locked)
+			waitHit(addr, store);
+	}
+	// OCBI, OCBP and OCBWB
+	void cacheOp(u32 addr, bool present, int own);
+	void cacheOpClean() { opBusy = at() + 2; }
+	void tas(u32 addr);
+	void queueStore(int queue) { holdUntil(queueDone[queue] + 2); }
+	void queueFlush(int queue, u32 addr);
+	void onChip(u32 addr, u32 size, bool write);
+	// The instruction cache reads a line, or code is read without it
+	void fetchLine(u32 addr);
+	void fetchWord(u32 addr);
+
+	// A DMA has the bus from first to second in each window. turn: clocks until it is back after an access between two windows, -1: its windows stay where they are
+	void dmaBegin(std::deque<std::pair<u64, u64>>&& windows, int turn);
+	// How far accesses have put the DMA back since the last call
+	int dmaPutBack() { int d = dmaShift; dmaShift = 0; return d; }
+
+private:
+	void reset();
+	u64 at() const { return issue + 2 + held; }
+	void hold(int clocks) { held += clocks; ctx->cycle_counter -= clocks; }
+	void holdUntil(u64 t) {
+		if (t > at())
+			hold((int)(t - at()));
+	}
+	u64 freeFrom(u64 t, bool ram);
+	u64 dmaWait(u64 t);
+	bool otherRow(u32 addr);
+	u64 readAt(u64 t, u32 addr, u32 size, u64& start);
+	void waitHit(u32 addr, bool store);
+
+	Sh4Context *ctx = nullptr;
+	u64 issue = 0;
+	int held = 0;
+	bool stale = true;
+	bool locked = false;		// a tas.b has the bus: its read and write are paid
+	u64 busy = 0;				// the bus is free from here
+	u64 refresh = 0;
+	u32 rows[4] = { ~0u, ~0u, ~0u, ~0u };
+	// The line the data cache read last
+	u32 line = ~0u, word = 0;
+	u64 first = 0;				// its first pair of words came
+	u64 usable = 0;				// the line can be used
+	u64 gate = 0, missGate = 0;	// a store waits until here, one that misses
+	u64 settle = 0;				// nothing waits for the line from here
+	u64 opBusy = 0;
+	u64 queueDone[2] = {};
+	u64 posted = 0;
+	u64 fetchEnd = 0;			// the instruction cache has its last line in
+	u32 fetchedWord = ~0u;
+	std::deque<std::pair<u64, u64>> dma;
+	int dmaTurn = -1;
+	bool dmaUsed = false;
+	int dmaShift = 0;
+};
+
+extern Sh4Bus bus;

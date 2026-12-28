@@ -88,6 +88,7 @@ Option<int> RenderResolution("", 480);
 Option<bool> IntegerScale("");
 Option<int> PictureFilter("", 1);
 Option<bool> StrictTiming("");
+Option<int> DriveTiming("", 1);
 Option<bool> VSync("", true);
 Option<bool> ThreadedRendering(CORE_OPTION_NAME "_threaded_rendering", true);
 Option<bool> VblankPacing(CORE_OPTION_NAME "_vblank_pacing");
