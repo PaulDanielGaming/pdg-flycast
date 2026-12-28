@@ -55,9 +55,8 @@ void WritableChip::Save(const std::string& file)
 	}
 	bool ok = std::fwrite(data + write_protect_size, 1, size - write_protect_size, f)
 	          == size - write_protect_size;
-	if (ok)
-		std::fflush(f);
-	std::fclose(f);
+	// Closing writes out what is still in the buffer, so a full disk can show only here
+	ok = std::fclose(f) == 0 && ok;
 	if (!ok)
 	{
 		ERROR_LOG(FLASHROM, "Failed or truncated write to flash temp file '%s'", tmpFile.c_str());
