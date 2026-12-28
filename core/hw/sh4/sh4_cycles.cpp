@@ -17,6 +17,8 @@
     along with Flycast.  If not, see <https://www.gnu.org/licenses/>.
 */
 #include "sh4_cycles.h"
+#include "sh4_sched.h"
+#include <cstdlib>
 #include "modules/mmu.h"
 
 int Sh4Cycles::countCycles(u16 op)
@@ -95,6 +97,20 @@ int Sh4Cycles::countCycles(u16 op)
 // 4 TA,YUV   1
 // 5 G2 ext   3
 // 6 reserved 3
+
+// Main memory: 2 x (512K x 32 bits x 4 banks): bank a[23:22], row a[21:11], each bank with one row of 2 KB open.  RAMROWS=1 in the environment: an access to the
+// open row of its bank 7 (read) or 4 (write) bus clocks, else 12 or 9 (Sega, SH4 access990312).  A refresh closes all rows: every 15.6 us (RAMROWS over 1: that many bus clocks between).
+static int ram_rows() { static const int c = getenv("RAMROWS") ? atoi(getenv("RAMROWS")) : 0; return c; }
+// ROWX, LINEX: bus clocks more for an access to a row that is not open, and for every line of 32 bytes (fitted to a console capture, 26 December 2026)
+static int ram_x(const char *n) { return getenv(n) ? atoi(getenv(n)) : 0; }
+static int rowx() { static const int c = ram_x("ROWX"); return c; }
+static int linex() { static const int c = ram_x("LINEX"); return c; }
+static bool ram_row(u32 addr)
+{
+	static u32 open[4] = { ~0u, ~0u, ~0u, ~0u }; static u64 last; const u32 b = addr >> 22 & 3, r = addr >> 11 & 0x7ff;
+	if (ram_rows() > 1) { const u64 t = sh4_sched_now64() / 2 / ram_rows(); if (t != last) { last = t; open[0] = open[1] = open[2] = open[3] = ~0u; } }
+	const bool hit = open[b] == r; open[b] = r; return hit;
+}
 
 int Sh4Cycles::readExternalAccessCycles(u32 addr, u32 size)
 {
@@ -285,7 +301,8 @@ int Sh4Cycles::readExternalAccessCycles(u32 addr, u32 size)
 
 	case 3:
 		// System RAM
-		return 7;	// or 12 if row miss TODO average?
+		if (ram_rows()) return (ram_row(addr) ? 7 : 12 + rowx()) + (size == 32 ? linex() : 0);
+		{ static const int c = getenv("RAMR") ? atoi(getenv("RAMR")) : 7; return c; }	// or 12 if row miss TODO average?
 
 	case 4:
 		// TA FIFO
@@ -481,7 +498,8 @@ int Sh4Cycles::writeExternalAccessCycles(u32 addr, u32 size)
 
 	case 3:
 		// System RAM
-		return 4;	// or 9 if row miss TODO average?
+		if (ram_rows()) return (ram_row(addr) ? 4 : 9 + rowx()) + (size == 32 ? linex() : 0);
+		{ static const int c = getenv("RAMW") ? atoi(getenv("RAMW")) : 4; return c; }	// or 9 if row miss TODO average?
 
 	case 4:
 		// TA FIFO
