@@ -2,6 +2,8 @@
 	Highly inefficient and boring interpreter. Nothing special here
 */
 
+#include <cstdlib>
+#include <cstdio>
 #include "types.h"
 
 #include "../sh4_interpreter.h"
@@ -18,11 +20,21 @@ Sh4ICache icache;
 Sh4OCache ocache;
 Sh4Interpreter *Sh4Interpreter::Instance;
 
+#ifdef STRICT_MODE
+#include "sb.h"
+#endif
 void Sh4Interpreter::ExecuteOpcode(u16 op)
 {
+#ifdef STRICT_MODE
+	const u32 pc = ctx->pc - 2;
+#endif
 	if (ctx->sr.FD == 1 && OpDesc[op]->IsFloatingPoint())
 		throw SH4ThrownException(ctx->pc - 2, Sh4Ex_FpuDisabled);
 	OpPtr[op](ctx, op);
+#ifdef STRICT_MODE
+	if (sb_on < 0) sb_on = getenv("PIPE") ? atoi(getenv("PIPE")) : 1;
+	if (sb_on) { sh4cycles.addCycles(sb_count(op, pc)); return; }
+#endif
 	sh4cycles.executeCycles(op);
 }
 
@@ -38,6 +50,28 @@ u16 Sh4Interpreter::ReadNexOp()
 	return IReadMem16(addr);
 }
 
+#ifdef STRICT_MODE
+// PROF=file: cycles of fetching and of executing, lines read and written back, by the instruction's address in main memory;
+// from PROFSKIP seconds of the machine's time on, the file written again every two seconds of it
+u32 *g_heat; u32 *g_trc, g_trcn, g_trcmax, g_trcall;
+u32 g_prof_dread, g_prof_dwb, g_prof_dpref;
+struct prof_t { u64 fetch, exec; u32 dread, dwb; };
+static prof_t *prof; static u64 prof_cycles, prof_next, prof_skip; static const char *prof_name;
+static inline void profile(u32 pc, int f, int e, u32 r, u32 w)
+{
+	static bool init;
+	if (!init) { init = true; prof_name = getenv("PROF"); if (prof_name) { prof = (prof_t *)calloc(1 << 23, sizeof(prof_t)); prof_skip = (u64)(getenv("PROFSKIP") ? atoi(getenv("PROFSKIP")) : 0) * 200000000; prof_next = prof_skip + 400000000; } }
+	if (prof_name == nullptr) return;
+	prof_cycles += f + e;
+	if (prof_cycles < prof_skip) return;
+	if (!g_heat) g_heat = (u32 *)calloc(1 << 20, 4);
+	static bool trc_asked; if (!trc_asked) { trc_asked = true; if (getenv("PROFTRACE")) { g_trcmax = atoi(getenv("PROFTRACE")) * 1000000u; g_trc = (u32 *)malloc((size_t)g_trcmax * 4); } }
+	if (g_trc && g_trcn == g_trcmax) { char tn[512]; snprintf(tn, sizeof tn, "%s.trace", prof_name); FILE *to = fopen(tn, "wb"); if (to) { fwrite(g_trc, 4, g_trcn, to); fclose(to); } g_trcn++; }
+	prof_t& p = prof[(pc & 0xffffff) >> 1]; p.fetch += f; p.exec += e; p.dread += r; p.dwb += w;
+	if (prof_cycles >= prof_next) { prof_next += 400000000; { char hn[512]; snprintf(hn, sizeof hn, "%s.heat", prof_name); FILE *ho = fopen(hn, "wb"); if (ho) { fwrite(g_heat, 4, 1 << 20, ho); fclose(ho); } } FILE *o = fopen(prof_name, "wb"); if (o) { u64 n = prof_cycles - prof_skip; fwrite(&n, 8, 1, o); for (u32 i = 0; i < 1 << 23; i++) if (prof[i].exec || prof[i].fetch) { u32 a = i * 2; fwrite(&a, 4, 1, o); fwrite(&prof[i], sizeof(prof_t), 1, o); } fclose(o); } }
+}
+#endif
+
 void Sh4Interpreter::Run()
 {
 	Instance = this;
@@ -49,9 +83,17 @@ void Sh4Interpreter::Run()
 			try {
 				do
 				{
+#ifdef STRICT_MODE
+					const u32 pc0 = ctx->pc; const int c0 = ctx->cycle_counter;
+					u32 op = ReadNexOp();
+					const int c1 = ctx->cycle_counter; const u32 r0 = g_prof_dread, w0 = g_prof_dwb;
+					ExecuteOpcode(op);
+					profile(pc0, c0 - c1, c1 - ctx->cycle_counter, g_prof_dread - r0, g_prof_dwb - w0);
+#else
 					u32 op = ReadNexOp();
 
 					ExecuteOpcode(op);
+#endif
 				} while (ctx->cycle_counter > 0);
 				ctx->cycle_counter += SH4_TIMESLICE;
 				UpdateSystem_INTC();

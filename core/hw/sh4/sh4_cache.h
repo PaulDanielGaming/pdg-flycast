@@ -49,6 +49,17 @@ static bool translatedArea(u32 area)
 	return translated_areas[area];
 }
 
+#ifdef STRICT_MODE
+extern bool g_movca;
+extern u32 g_prof_dread, g_prof_dwb, g_prof_dpref;
+extern u32 *g_trc; extern u32 g_trcn, g_trcmax, g_trcall;   // PROF with PROFTRACE=millions: the data cache's uses in order (4 M of every 36 M)
+static inline void trc_(u32 a, u32 k) { if (g_trc && (a & 0x1c000000) == 0x0c000000 && (g_trcall++ % 36000000) < 4000000 && g_trcn < g_trcmax) g_trc[g_trcn++] = ((a & 0xffffff) >> 5) | (k << 24); }
+extern u32 *g_heat;             // PROF: for each line of main memory how often it was used through the data cache, and how often it had to be read (interpreter.cpp)
+#define PROF_COUNT(x) (x)++
+#else
+static const bool g_movca = false;
+#define PROF_COUNT(x)
+#endif
 //
 // SH4 instruction cache
 //
@@ -261,6 +272,8 @@ public:
 		const u32 index = lineIndex(address);
 		cache_line& line = lines[index];
 		const u32 tag = (physAddr >> 10) & 0x7ffff;
+		if (g_trc) trc_(physAddr, 0);
+		if (g_heat && (physAddr & 0x1c000000) == 0x0c000000) { u32 *h_ = g_heat + ((physAddr & 0xffffff) >> 5) * 2; h_[0]++; if (!line.valid || tag != line.address) h_[1]++; }
 		if (!line.valid || tag != line.address)
 		{
 			// miss
@@ -270,6 +283,8 @@ public:
 			line.address = tag;
 			readCacheLine(physAddr, line);
 		}
+		else if (index == pfIndex)
+			pfWait();
 
 		return *(T*)&line.data[physAddr & 0x1f];
 	}
@@ -294,6 +309,8 @@ public:
 		const u32 index = lineIndex(address);
 		cache_line& line = lines[index];
 		const u32 tag = (physAddr >> 10) & 0x7ffff;
+		if (g_trc) trc_(physAddr, g_movca ? 6 : copyBack ? 1 : 7);
+		if (g_heat && (physAddr & 0x1c000000) == 0x0c000000) { u32 *h_ = g_heat + ((physAddr & 0xffffff) >> 5) * 2; h_[0]++; if (!line.valid || tag != line.address) h_[1]++; }
 		if (!line.valid || tag != line.address)
 		{
 			// miss and copy-back => read cache line
@@ -303,10 +320,12 @@ public:
 					// write-back needed
 					doWriteBack(index, line);
 				line.address = tag;
-				readCacheLine(physAddr, line);
+				if (g_movca) { line.valid = true; line.dirty = false; memset(line.data, 0xAA, sizeof(line.data)); }	// allocated, not read
+				else readCacheLine(physAddr, line);
 			}
 		}
-		else if (!copyBack)
+		else if (index == pfIndex) { pfWait(); goto hit; }
+		else hit: if (!copyBack)
 		{
 			// hit and write-through => update cache
 			*(T*)&line.data[physAddr & 0x1f] = data;
@@ -337,6 +356,7 @@ public:
 		if (!cached)
 			return;
 
+		if (g_trc) trc_(physAddr, write_back ? (invalidate ? 4 : 3) : 5);
 		const u32 index = lineIndex(address);
 		cache_line& line = lines[index];
 		const u32 tag = (physAddr >> 10) & 0x7ffff;
@@ -359,6 +379,7 @@ public:
 			// ignore address translation errors
 			return;
 
+		if (g_trc) trc_(physAddr, 2);
 		const u32 index = lineIndex(address);
 		cache_line& line = lines[index];
 		const u32 tag = (physAddr >> 10) & 0x7ffff;
@@ -367,7 +388,7 @@ public:
 		if (line.valid && line.dirty)
 			doWriteBack(index, line);
 		line.address = tag;
-		readCacheLine(physAddr, line);
+		pfWait(); pfOn = true; readCacheLine(physAddr, line); pfOn = false; pfIndex = index;
 	}
 
 	void Invalidate()
@@ -498,7 +519,8 @@ private:
 			for (int i = 0; i < 32; i += 4)
 				*p++ = addrspace::read32(line_addr + i);
 		}
-		sh4cycles.addReadAccessCycles(address, 32);
+		if (pfOn) { pfReady = sh4cycles.now() + sh4cycles.readAccessCycles(address, 32); PROF_COUNT(g_prof_dpref); }
+		else { pfWait(); sh4cycles.addReadAccessCycles(address, 32); PROF_COUNT(g_prof_dread); }
 	}
 
 	void doWriteBack(u32 index, cache_line& line)
@@ -516,6 +538,7 @@ private:
 				addrspace::write32(line_addr + i, *p++);
 		}
 		addWriteBackCycles(line_addr);
+		PROF_COUNT(g_prof_dwb);
 	}
 
 	template<class T, u32 ACCESS>
@@ -586,6 +609,8 @@ private:
 		return MmuError::NONE;
 	}
 
+	bool pfOn = false; u64 pfReady = 0; u32 pfIndex = ~0u;
+	void pfWait() { u64 now = sh4cycles.now(); if (pfReady > now) sh4cycles.addCycles(pfReady - now); pfReady = 0; pfIndex = ~0u; }
 	void addWriteBackCycles(u32 addr)
 	{
 		u64 now = sh4cycles.now();
@@ -614,15 +639,26 @@ private:
 
 extern Sh4OCache ocache;
 
+// a console stops with an address error where a word is read or written at an address that is not a multiple of its size
+static inline void alignCheck(u32 address, u32 size, const char *what)
+{
+	static u32 seen[64], n;
+	const u32 pc = p_sh4rcb->cntx.pc;
+	for (u32 i = 0; i < n; i++) if (seen[i] == pc) return;
+	if (n < 64) seen[n++] = pc;
+	printf("ALIGN %s of %u bytes at %08X, pc %08X pr %08X\n", what, size, address, pc, p_sh4rcb->cntx.pr); fflush(stdout);
+}
 template<class T>
 T ReadCachedMem(u32 address)
 {
+	if (address & (sizeof(T) - 1)) alignCheck(address, sizeof(T), "read");
 	return ocache.ReadMem<T>(address);
 }
 
 template<class T>
 void WriteCachedMem(u32 address, T data)
 {
+	if (address & (sizeof(T) - 1)) alignCheck(address, sizeof(T), "write");
 	ocache.WriteMem<T>(address, data);
 }
 

@@ -783,12 +783,18 @@ sh4op(i1110_nnnn_iiii_iiii)
 }
 
 
- //movca.l R0, @<REG_N>
+ #ifdef STRICT_MODE
+bool g_movca;
+#endif
+//movca.l R0, @<REG_N>
 sh4op(i0000_nnnn_1100_0011)
 {
 	u32 n = GetN(op);
+#ifdef STRICT_MODE
+	g_movca = true; WriteMemU32(ctx->r[n], ctx->r[0]); g_movca = false;
+#else
 	WriteMemU32(ctx->r[n], ctx->r[0]);
-	// TODO ocache
+#endif
 }
 
 //clrmac
