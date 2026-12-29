@@ -1,7 +1,10 @@
 #pragma once
 #include "ta_ctx.h"
+#include <atomic>
 
 extern bool SH4FastEnough;
+// The machine's time against real time over the last second, in hundredths; -1: not known (config::SpeedReadout)
+extern std::atomic<int> machineSpeed;
 
 bool spg_Init();
 void spg_Term();

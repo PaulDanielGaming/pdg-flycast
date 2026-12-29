@@ -18,6 +18,7 @@
  */
 #include "gui.h"
 #include "hw/sh4/readout.h"
+#include "hw/pvr/spg.h"
 #include "rend/osd.h"
 #include "cfg/cfg.h"
 #include "imgui.h"
@@ -1442,6 +1443,12 @@ void gui_draw_osd()
 			std::string message = getFPSNotification();
 			if (const std::string figures = readout.text(); !figures.empty())
 				message += (message.empty() ? "" : "  ") + figures;
+			if (const int speed = machineSpeed; speed >= 0 && config::SpeedReadout)
+			{
+				char text[32];
+				snprintf(text, sizeof(text), "Speed %d.%02d", speed / 100, speed % 100);
+				message += (message.empty() ? "" : "  ") + std::string(text);
+			}
 			if (!message.empty())
 			{
 				const float maxW = uiScaled(640.f);

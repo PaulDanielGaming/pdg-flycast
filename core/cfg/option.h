@@ -351,6 +351,8 @@ using OptionString = Option<std::string>;
 
 extern Option<bool> DynarecEnabled;
 extern Option<bool> StrictTiming;	// console timing, see hw/sh4/strict.h
+extern Option<int> StrictCore;		// with console timing, 0: the interpreter with the whole model, 1: the recompiler, a trial (hw/sh4/strict.h)
+extern Option<bool> SpeedReadout;	// the machine's time against real time on the screen (hw/pvr/spg.h)
 extern Option<bool> TimingReadout;	// with console timing, its figures on the screen (hw/sh4/readout.h)
 extern Option<int> SlowDisc;		// test, 1: 900 kB/s and 300 ms more for each read command, 2: and the disc stands still now and then
 extern Option<int> BusyCard;		// test, every 4th write to a memory card, three times over: 1 the card asks for it again, 2 it does not answer

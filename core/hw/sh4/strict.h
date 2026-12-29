@@ -5,10 +5,10 @@ namespace strict
 {
 // True while a program runs with console timing. Follows config::StrictTiming each time emulation starts or resumes.
 extern bool on;
-// True with it: the interpreter with the whole model. False with console timing on the recompiler (RECTIME=1 in the environment, a trial)
+// True with it on the interpreter, with the whole model (config::StrictCore 0)
 extern bool exact;
-// Console timing on the recompiler was asked for (RECTIME=1)
-bool recompilerAsked();
+// True with it on the recompiler, a trial (config::StrictCore 1): a block's clocks by the pipeline's rules and the devices' times, nothing else of the model
+extern bool recompiled;
 // For the recompiler: clocks a read (0) or write (1) of a device holds the processor, by address >> 8 below H'20000000. Main memory: 0.
 // All 0 unless console timing runs on the recompiler
 extern const u16 *deviceClocks[2];

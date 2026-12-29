@@ -28,6 +28,8 @@ Option<bool> DynarecEnabled("Dynarec.Enabled", true);
 Option<bool> StrictTiming("Dreamcast.StrictTiming");
 Option<int> DriveTiming("Dreamcast.DriveTiming", 1); // GDEMU
 Option<bool> TimingReadout("Dreamcast.TimingReadout");
+Option<int> StrictCore("Dreamcast.StrictCore");
+Option<bool> SpeedReadout("Dreamcast.SpeedReadout");
 Option<int> SlowDisc("Dreamcast.SlowDisc");
 Option<int> BusyCard("Dreamcast.BusyCard");
 Option<int> Sh4Clock("Sh4Clock", 200);

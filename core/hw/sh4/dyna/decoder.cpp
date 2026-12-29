@@ -954,7 +954,7 @@ static void state_Setup(u32 rpc,fpscr_t fpu_cfg)
 void dec_updateBlockCycles(RuntimeBlockInfo *block, u16 op)
 {
 	block->guest_cycles += cycleCounter.countCycles(op);
-	if (strict::on)
+	if (strict::recompiled)
 		// (called once for each instruction in the order they are carried out; a nop in a delay slot leaves the pc one behind, which only the rule for the end of a 1 KB page looks at)
 		blockPipeline.blockOp(op, state.cpu.rpc, p_sh4rcb->cntx.fpscr.full);
 }
@@ -966,7 +966,7 @@ bool dec_DecodeBlock(RuntimeBlockInfo* rbi,u32 max_cycles)
 	
 	blk->guest_opcodes = 0;
 	cycleCounter.reset();
-	if (strict::on)
+	if (strict::recompiled)
 		blockPipeline.blockBegin();
 	// If full MMU, don't allow the block to extend past the end of the current 4K page
 	u32 max_pc = mmu_enabled() ? ((state.cpu.rpc >> 12) + 1) << 12 : 0xFFFFFFFF;
@@ -1072,7 +1072,7 @@ _end:
 	verify(blk->oplist.size() <= BLOCK_MAX_SH_OPS_HARD);
 	
 	blk->taken_cycles = 0;
-	if (strict::on)
+	if (strict::recompiled)
 	{
 		blk->guest_cycles = blockPipeline.blockClocks();
 		if (blk->BlockType == BET_Cond_0 || blk->BlockType == BET_Cond_1)

@@ -43,15 +43,21 @@ static void gui_settings_advanced()
 		ImGui::Columns(1, nullptr, false);
 
 		OptionCheckbox(T("Console Timing"), config::StrictTiming,
-				T("For testing homebrew. Counts the time of the SH4's pipeline, its caches, main memory and the bus as on a console. Uses the interpreter whatever the CPU mode, and runs slower than a console."));
+				T("For testing homebrew. Counts the time of the SH4's pipeline, its caches, main memory and the bus as on a console. See Console Timing Core."));
 		{
 			DisabledScope scope(!config::StrictTiming);
+			std::array<const char *, 2> cores{ T("Interpreter, Whole Model"), T("Recompiler, Trial") };
+			OptionComboBox(T("Console Timing Core"), config::StrictCore, cores.data(), cores.size(),
+					T("Interpreter: the whole model, whatever the CPU mode, slower than a console. Recompiler: needs CPU mode Dynarec. Counts the pipeline for each block of code and the devices' times; no caches, no main memory times, no address errors."));
 			std::array<const char *, 3> drives{ T("1.8 MB/s"), T("GDEMU"), T("GD-ROM Drive") };
 			OptionComboBox(T("Drive"), config::DriveTiming, drives.data(), drives.size(),
 					T("The drive with console timing. GDEMU is measured on a console. The GD-ROM drive goes by its published speed and access time."));
 			OptionCheckbox(T("Timing Readout"), config::TimingReadout,
 					T("For each picture the time the SH4 worked and the video chip drew, and how many pictures came later than most."));
 		}
+
+		OptionCheckbox(T("Speed Readout"), config::SpeedReadout,
+				T("On the screen, the machine's time against real time over the last second. 1.00 is the speed of a console."));
 
 		std::array<const char *, 3> discs{ T("Off"), T("Slow"), T("Slow, Stands Still at Times") };
 		OptionComboBox(T("Slow Disc Test"), config::SlowDisc, discs.data(), discs.size(),

@@ -9,6 +9,7 @@
 #include "hw/pvr/Renderer_if.h"
 #include "hw/sh4/strict.h"
 #include "rendertime.h"
+#include "cfg/option.h"
 #include "stdclass.h"
 #include <algorithm>
 #include <chrono>
@@ -19,9 +20,41 @@
 #include "input/gamepad_device.h"
 #endif
 
+std::atomic<int> machineSpeed{ -1 };
+
+// At each vertical blank: the figure for the speed readout
+static void speedReadout()
+{
+	static u64 clock0;
+	static double real0;
+	if (!config::SpeedReadout)
+	{
+		if (real0 != 0)
+		{
+			real0 = 0;
+			machineSpeed = -1;
+		}
+		return;
+	}
+	const double real = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+	const u64 clock = sh4_sched_now64();
+	if (real0 == 0 || clock < clock0 || real - real0 >= 3)
+	{
+		// the start, a reset or a loaded state, or a pause
+		real0 = real; clock0 = clock;
+		machineSpeed = -1;
+	}
+	else if (real - real0 >= 1)
+	{
+		machineSpeed = (int)std::lround((clock - clock0) / 2000000.0 / (real - real0));
+		real0 = real; clock0 = clock;
+	}
+}
+
 // SPEEDLOG in the environment: every five seconds the machine's time against real time, on standard output
 static void speedLog()
 {
+	speedReadout();
 	static const bool on = getenv("SPEEDLOG") != nullptr;
 	if (!on)
 		return;

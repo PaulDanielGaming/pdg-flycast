@@ -854,7 +854,7 @@ private:
 	// Console timing on the recompiler: the time of a device at an address known when the block is compiled
 	void genDeviceClocks(u32 addr, int write)
 	{
-		if (!strict::recompilerAsked() || addr >= 0xE0000000 || strict::deviceClocks[write] == nullptr)
+		if (!strict::recompiled || addr >= 0xE0000000 || strict::deviceClocks[write] == nullptr)
 			return;
 		const u32 clocks = strict::deviceClocks[write][(addr & 0x1FFFFFFF) >> 8];
 		if (clocks == 0)
@@ -1139,7 +1139,7 @@ private:
 				for (int op = 0; op < MemOp::Count; op++)
 				{
 					MemHandlers[type][size][op] = getCurr();
-					if (strict::recompilerAsked() && type != MemType::StoreQueue)
+					if (strict::recompiled && type != MemType::StoreQueue)
 					{
 						// Console timing on the recompiler: the time a device holds the processor (0 for main memory and the SH4's own registers)
 						Xbyak::Label own;

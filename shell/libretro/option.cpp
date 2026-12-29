@@ -90,6 +90,8 @@ Option<int> PictureFilter("", 1);
 Option<bool> StrictTiming("");
 Option<int> DriveTiming("", 1);
 Option<bool> TimingReadout("");
+Option<int> StrictCore("");
+Option<bool> SpeedReadout("");
 Option<int> SlowDisc("");
 Option<int> BusyCard("");
 Option<bool> VSync("", true);

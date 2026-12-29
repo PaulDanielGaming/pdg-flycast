@@ -18,6 +18,7 @@
 #include "strict.h"
 #include "readout.h"
 #include "bus.h"
+#include "hw/sh4/dyna/ngen.h"
 #include <cstdlib>
 
 //main system mem
@@ -311,11 +312,7 @@ bool strict::on;
 bool strict::exact;
 const u16 *strict::deviceClocks[2];
 
-bool strict::recompilerAsked()
-{
-	static const bool asked = getenv("RECTIME") != nullptr && atoi(getenv("RECTIME")) != 0;
-	return asked;
-}
+bool strict::recompiled;
 
 void addressError(u32 address, u32 size, bool write)
 {
@@ -330,8 +327,15 @@ void strict::update()
 {
 	const bool wasOn = on;
 	on = config::StrictTiming;
-	exact = on && !(recompilerAsked() && config::DynarecEnabled);
-	bus.deviceTables(on && !exact);
+	const bool wasRecompiled = recompiled;
+	recompiled = on && config::StrictCore == 1 && config::DynarecEnabled;
+	exact = on && !recompiled;
+	bus.deviceTables(recompiled);
+#if FEAT_SHREC != DYNAREC_NONE
+	// The recompiler's blocks and its memory handlers are made for one way of counting
+	if (recompiled != wasRecompiled && Sh4Recompiler::Instance != nullptr)
+		Sh4Recompiler::Instance->ResetCache();
+#endif
 	static const bool model = getenv("BUS") == nullptr || atoi(getenv("BUS")) != 0;
 	bus.init(&p_sh4rcb->cntx);
 	bus.on = exact && model;
