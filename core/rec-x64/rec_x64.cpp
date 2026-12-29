@@ -75,7 +75,10 @@ static void handle_sh4_exception(Sh4Context *ctx, SH4ThrownException& ex, u32 pc
 		pc--;
 	}
 	Do_Exception(pc, ex.expEvn);
-	ctx->cycle_counter += 4;	// probably more is needed
+	if (strict::recompiled)
+		strict::exceptionClock(ex.expEvn == Sh4Ex_AddressErrorRead || ex.expEvn == Sh4Ex_AddressErrorWrite);
+	else
+		ctx->cycle_counter += 4;	// probably more is needed
 	handleException();
 }
 

@@ -24,6 +24,9 @@ bool privileged(u16 op);
 // The pc of the access under way in recompiled code, odd (one less) in a delay slot; and where the recompiler takes up again after an exception
 extern u32 accessPc;
 extern void (*resume)();
+// Console timing on the recompiler: an exception is being raised by the instruction strict::ahead was set for. The clock is put where the
+// handler's first instruction issues: 8 clocks after that instruction for TRAPA and address errors (slow), 6 for the others (interpr/pipeline.h, exception)
+void exceptionClock(bool slow);
 // Set by the recompiled code before an instruction that may reach memory: clocks of the block already counted that come after that instruction issues
 extern u32 ahead;
 u8 read8(u32 address);

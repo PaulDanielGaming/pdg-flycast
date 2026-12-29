@@ -933,6 +933,8 @@ sh4op(i1100_0011_iiii_iiii)
 	debugger::debugTrap(Sh4Ex_Trap);
 	CCN_TRA = (GetImm8(op) << 2);
 	Do_Exception(ctx->pc, Sh4Ex_Trap);
+	if (strict::recompiled)
+		strict::exceptionClock(true);
 }
 
 //jmp @<REG_N>

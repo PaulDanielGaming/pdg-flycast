@@ -1032,6 +1032,7 @@ bool dec_DecodeBlock(RuntimeBlockInfo* rbi,u32 max_cycles)
 						if ((op & 0xf000) == 0xb000 || (op & 0xf0ff) == 0x0003 || (op & 0xf0ff) == 0x400b)
 							Sh4cntx.pr = state.cpu.rpc + 4;
 						Do_Exception(state.cpu.rpc, Sh4Ex_SlotIllegalInstr);
+						Sh4cntx.cycle_counter -= 6;
 						return false;
 					}
 
@@ -1045,6 +1046,7 @@ bool dec_DecodeBlock(RuntimeBlockInfo* rbi,u32 max_cycles)
 							break;
 						}
 						Do_Exception(state.cpu.rpc, Sh4Ex_IllegalInstr);
+						Sh4cntx.cycle_counter -= 6;
 						return false;
 					}
 

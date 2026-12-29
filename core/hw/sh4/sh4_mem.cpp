@@ -318,8 +318,15 @@ void (*strict::resume)();
 
 // Console timing on the recompiler: an exception in an access made by recompiled code itself. That code has put its registers back before the
 // access and takes up again at the vector. (An access made by one of the interpreter's functions throws on to the recompiler's own handler.)
+void strict::exceptionClock(bool slow)
+{
+	p_sh4rcb->cntx.cycle_counter += (int)strict::ahead - (slow ? 8 : 6);
+	strict::ahead = 0;
+}
+
 [[noreturn]] static void trialRaise(const SH4ThrownException& ex)
 {
+	strict::exceptionClock(ex.expEvn == Sh4Ex_AddressErrorRead || ex.expEvn == Sh4Ex_AddressErrorWrite);
 	u32 pc = strict::accessPc;
 	if (pc & 1)
 		// in a delay slot: the branch's address
