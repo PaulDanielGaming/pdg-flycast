@@ -317,7 +317,7 @@ static T trialRead(u32 address)
 {
 	if ((address & (sizeof(T) - 1)) != 0 || mmu_enabled())
 		return addrspace::readt<T>(address);
-	bus.begin();
+	bus.beginBefore(strict::ahead);
 	return ocache.ReadMem<T>(address);
 }
 
@@ -329,7 +329,7 @@ static void trialWrite(u32 address, T data)
 		addrspace::writet<T>(address, data);
 		return;
 	}
-	bus.begin();
+	bus.beginBefore(strict::ahead);
 	ocache.WriteMem<T>(address, data);
 	// Main memory gets the data at once as well: the recompiler reads its code and its constants there, not through the cache.
 	// (A line dropped by ocbi without being written back is therefore in memory all the same.)
@@ -347,6 +347,7 @@ void strict::write32(u32 address, u32 data) { trialWrite<u32>(address, data); }
 void strict::write64(u32 address, u64 data) { trialWrite<u64>(address, data); }
 
 bool strict::recompiled;
+u32 strict::ahead;
 
 void addressError(u32 address, u32 size, bool write)
 {

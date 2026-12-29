@@ -235,6 +235,8 @@ public:
 	}
 	// More when the conditional branch the block ends in is taken
 	u32 blockTakenClocks() const { return (u32)std::max<s64>(blockTaken - std::max(next, blockEnd), 0); }
+	// The clock, from the block's first, in which the instruction given last issues
+	u32 blockAt() const { return (u32)std::max<s64>(cyc - 1, 0); }
 	// Clocks from the block's first instruction to the first one after it
 	u32 blockClocks() const { return (u32)std::max<s64>(std::max(next, blockEnd) - 1, 1); }
 

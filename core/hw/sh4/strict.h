@@ -12,6 +12,8 @@ extern bool exact;
 // and the bus's model. No instruction cache, no exceptions of the model
 extern bool recompiled;
 // The recompiler's memory accesses while recompiled is true: through the data cache's and the bus's model, as the interpreter's
+// Set by the recompiled code before an instruction that may reach memory: clocks of the block already counted that come after that instruction issues
+extern u32 ahead;
 u8 read8(u32 address);
 u16 read16(u32 address);
 u32 read32(u32 address);

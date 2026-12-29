@@ -160,6 +160,7 @@ public:
 			switch (op.op)
 			{
 			case shop_ifb:
+				genAhead(block, op);
 				if (mmu_enabled())
 				{
 					mov(call_regs64[2], reinterpret_cast<uintptr_t>(*OpDesc[op.rs3._imm]->oph));	// op handler
@@ -215,6 +216,7 @@ public:
 			break;
 
 			case shop_readm:
+				genAhead(block, op);
 				if (!GenReadMemImmediate(op, block))
 				{
 					// Not an immediate address
@@ -252,6 +254,7 @@ public:
 				break;
 
 			case shop_writem:
+				genAhead(block, op);
 			{
 				if (!GenWriteMemImmediate(op, block))
 				{
@@ -851,6 +854,17 @@ private:
 #endif
 		}
 	}
+	// Console timing on the recompiler: tells the bus's model how long before the clock counted up to this instruction issues
+	void genAhead(RuntimeBlockInfo* block, const shil_opcode& op)
+	{
+		if (!strict::recompiled)
+			return;
+		const auto it = block->issueClock.find(op.guest_offs);
+		const u32 at = it == block->issueClock.end() ? block->guest_cycles : it->second;
+		mov(rax, (uintptr_t)&strict::ahead);
+		mov(dword[rax], block->guest_cycles > at ? block->guest_cycles - at : 0);
+	}
+
 	bool GenReadMemImmediate(const shil_opcode& op, RuntimeBlockInfo* block)
 	{
 		if (!op.rs1.is_imm())
