@@ -888,6 +888,9 @@ void loadGameSpecificSettings()
 	}
 	if (config::GGPOEnable)
 		config::StrictTiming.override(false);
+	// The model is the Dreamcast's: its bus, its memory and its devices
+	if (!settings.platform.isConsole())
+		config::StrictTiming.override(false);
 	strict::update();
 }
 

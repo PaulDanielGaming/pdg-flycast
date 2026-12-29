@@ -43,12 +43,12 @@ static void gui_settings_advanced()
 		ImGui::Columns(1, nullptr, false);
 
 		OptionCheckbox(T("Console Timing"), config::StrictTiming,
-				T("For testing homebrew. Counts the time of the SH4's pipeline, its caches, main memory and the bus as on a console. See Console Timing Core."));
+				T("Counts the time of the SH4's pipeline, its caches, main memory, the bus, the video chip, the drive and the controller ports as on a console. On unless switched off. See Console Timing Core."));
 		{
 			DisabledScope scope(!config::StrictTiming);
-			std::array<const char *, 2> cores{ T("Interpreter, Whole Model"), T("Recompiler, Trial") };
+			std::array<const char *, 2> cores{ T("Interpreter, Whole Model"), T("Recompiler") };
 			OptionComboBox(T("Console Timing Core"), config::StrictCore, cores.data(), cores.size(),
-					T("Interpreter: the whole model, whatever the CPU mode, slower than a console. Recompiler: needs CPU mode Dynarec. Counts the pipeline for each block of code and the devices' times; no caches, no main memory times, no address errors."));
+					T("Recompiler (the choice unless changed): needs CPU mode Dynarec. Counts the pipeline for each block of code, and the caches, main memory and the bus for each access; no address errors or other exceptions of the model. Interpreter: the whole model, whatever the CPU mode, slower than a console."));
 			std::array<const char *, 3> drives{ T("1.8 MB/s"), T("GDEMU"), T("GD-ROM Drive") };
 			OptionComboBox(T("Drive"), config::DriveTiming, drives.data(), drives.size(),
 					T("The drive with console timing. GDEMU is measured on a console. The GD-ROM drive goes by its published speed and access time."));

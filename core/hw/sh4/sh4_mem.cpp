@@ -411,7 +411,12 @@ void strict::update()
 	const bool wasOn = on;
 	on = config::StrictTiming;
 	const bool wasRecompiled = recompiled;
+#if HOST_CPU == CPU_X64
 	recompiled = on && config::StrictCore == 1 && config::DynarecEnabled;
+#else
+	// (only the x64 recompiler has the calls into the model)
+	recompiled = false;
+#endif
 	exact = on && !recompiled;
 #if FEAT_SHREC != DYNAREC_NONE
 	// The recompiler's blocks and its memory handlers are made for one way of counting

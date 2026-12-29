@@ -8,8 +8,8 @@ namespace strict
 extern bool on;
 // True with it on the interpreter, with the whole model (config::StrictCore 0)
 extern bool exact;
-// True with it on the recompiler, a trial (config::StrictCore 1): a block's clocks by the pipeline's rules, data accesses through the data cache's
-// and the bus's model. No instruction cache, no exceptions of the model
+// True with it on the recompiler (config::StrictCore 1, x64 only): a block's clocks by the pipeline's rules, its code through the instruction cache,
+// data accesses through the data cache's and the bus's model. No exceptions of the model
 extern bool recompiled;
 // The recompiler's memory accesses while recompiled is true: through the data cache's and the bus's model, as the interpreter's
 // The recompiled code at a block's start, for a line of code the instruction cache does not hold. began, issue: clocks of the block already counted

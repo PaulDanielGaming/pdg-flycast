@@ -16,6 +16,7 @@
     You should have received a copy of the GNU General Public License
     along with Flycast.  If not, see <https://www.gnu.org/licenses/>.
  */
+#include "cfg/option.h"
 #include "gtest/gtest.h"
 #include "types.h"
 #include "hw/mem/addrspace.h"
@@ -29,6 +30,8 @@ protected:
 	{
 		if (!addrspace::reserve())
 			die("addrspace::reserve failed");
+		// (with console timing main memory is not empty at power-on, and the look-up for a miss reads tables there)
+		config::StrictTiming.override(false);
 		emu.init();
 		emu.dc_reset(true);
 		CCN_MMUCR.AT = 1;

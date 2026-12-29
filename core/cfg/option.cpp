@@ -25,10 +25,10 @@ namespace config {
 // Dynarec
 
 Option<bool> DynarecEnabled("Dynarec.Enabled", true);
-Option<bool> StrictTiming("Dreamcast.StrictTiming");
+Option<bool> StrictTiming("Dreamcast.StrictTiming", true);
 Option<int> DriveTiming("Dreamcast.DriveTiming", 1); // GDEMU
 Option<bool> TimingReadout("Dreamcast.TimingReadout");
-Option<int> StrictCore("Dreamcast.StrictCore");
+Option<int> StrictCore("Dreamcast.StrictCore", 1); // the recompiler
 Option<bool> SpeedReadout("Dreamcast.SpeedReadout");
 Option<int> SlowDisc("Dreamcast.SlowDisc");
 Option<int> BusyCard("Dreamcast.BusyCard");
