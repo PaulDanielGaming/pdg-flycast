@@ -220,7 +220,7 @@ public:
 		cyc = 0;
 		clear();
 		inSlot = false;
-		blockEnd = 0;
+		blockEnd = blockTaken = 0;
 	}
 	// One instruction of the block, in order (a delay slot after its branch)
 	void blockOp(u16 code, u32 pc, u32 fpscr)
@@ -230,9 +230,11 @@ public:
 		results(s);
 		redirected = false;
 		// a branch that is always taken: its target issues no sooner than this
-		if (s.kind != Plain && s.kind != Skip && s.always)
-			blockEnd = cyc + s.redirect;
+		if (s.kind != Plain && s.kind != Skip)
+			(s.always ? blockEnd : blockTaken) = cyc + s.redirect;
 	}
+	// More when the conditional branch the block ends in is taken
+	u32 blockTakenClocks() const { return (u32)std::max<s64>(blockTaken - std::max(next, blockEnd), 0); }
 	// Clocks from the block's first instruction to the first one after it
 	u32 blockClocks() const { return (u32)std::max<s64>(std::max(next, blockEnd) - 1, 1); }
 
@@ -801,7 +803,7 @@ private:
 
 	std::unique_ptr<Shape[]> shapes;
 	const Shape *last = nullptr;
-	s64 blockEnd = 0;
+	s64 blockEnd = 0, blockTaken = 0;
 	s64 cyc = 1000;						// the clock of the last issue
 	s64 next = 1001;					// the first the next can be in
 	s64 held = 0;						// clocks the bus has held the pipeline

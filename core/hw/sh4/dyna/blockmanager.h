@@ -24,6 +24,7 @@ struct RuntimeBlockInfo
 
 	fpscr_t fpu_cfg;
 	u32 guest_cycles;
+	u32 taken_cycles = 0;	// console timing: more when the block ends in a conditional branch that is taken
 	u32 guest_opcodes;
 	u32 host_opcodes;	// set by host code generator, optional
 	bool has_fpu_op;

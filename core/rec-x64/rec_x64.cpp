@@ -501,6 +501,11 @@ public:
 
 				jne(branch_not_taken, T_SHORT);
 				mov(dword[rax], block->BranchBlock);
+				if (block->taken_cycles != 0)
+				{
+					mov(rdx, (uintptr_t)&sh4ctx.cycle_counter);
+					sub(dword[rdx], block->taken_cycles);
+				}
 				L(branch_not_taken);
 			}
 			break;

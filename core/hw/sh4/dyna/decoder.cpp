@@ -1071,8 +1071,13 @@ _end:
 
 	verify(blk->oplist.size() <= BLOCK_MAX_SH_OPS_HARD);
 	
+	blk->taken_cycles = 0;
 	if (strict::on)
+	{
 		blk->guest_cycles = blockPipeline.blockClocks();
+		if (blk->BlockType == BET_Cond_0 || blk->BlockType == BET_Cond_1)
+			blk->taken_cycles = blockPipeline.blockTakenClocks();
+	}
 	else
 		blk->guest_cycles = std::round(blk->guest_cycles * 200.f / std::max(1.f, (float)config::Sh4Clock));
 
