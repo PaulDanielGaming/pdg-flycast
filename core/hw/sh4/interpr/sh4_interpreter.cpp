@@ -176,7 +176,16 @@ void Sh4Interpreter::runLoop()
 				{
 					if constexpr (Strict)
 					{
-						const u32 pc0 = ctx->pc; const int c0 = ctx->cycle_counter;
+						// (PROF in the environment: a profile by address; the readout: Settings, Advanced. Without them nothing is kept for them here)
+						static const bool profiled = getenv("PROF") != nullptr;
+						const u32 pc0 = ctx->pc;
+						if (!profiled && !readout.on)
+						{
+							pipeline.fetch(pc0, icache.holds(pc0));
+							execute<Strict>(ReadNexOp());
+							continue;
+						}
+						const int c0 = ctx->cycle_counter;
 						const u64 before = bus.now();
 						pipeline.fetch(pc0, icache.holds(pc0));
 						u32 op = ReadNexOp();
