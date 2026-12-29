@@ -22,6 +22,7 @@ using namespace Xbyak::util;
 #include "oslib/virtmem.h"
 #include "cfg/option.h"
 #include "hw/sh4/strict.h"
+#include "hw/sh4/sh4_cache.h"
 
 static void (*mainloop)();
 static void (*handleException)();
@@ -148,6 +149,7 @@ public:
 		}
 		mov(rax, (uintptr_t)&sh4ctx.cycle_counter);
 		sub(dword[rax], block->guest_cycles);
+		genCodeFetch(block);
 
 		regalloc.DoAlloc(block);
 
@@ -854,6 +856,45 @@ private:
 #endif
 		}
 	}
+	// Console timing on the recompiler: the block's code comes through the instruction cache, or over the bus where the cache does not serve
+	void genCodeFetch(RuntimeBlockInfo* block)
+	{
+		if (!strict::recompiled || mmu_enabled() || block->issueList.empty())
+			return;
+		const u32 area = block->vaddr >> 29;
+		if (area == 7)
+			return;
+		if (area == 5)
+		{
+			mov(call_regs64[0], (uintptr_t)block);
+			GenCall(strict::codeUncached);
+			return;
+		}
+		u32 line = ~0u;
+		const auto& list = block->issueList;
+		for (size_t i = 0; i < list.size(); i++)
+		{
+			if ((list[i].first & ~0x1fu) == line)
+				continue;
+			line = list[i].first & ~0x1fu;
+			// (the fetch is five instructions ahead of the issue; a block's first is the target of a branch, fetched the clock before it issues)
+			const u32 issue = block->guest_cycles - std::min<u32>(list[i].second, block->guest_cycles);
+			const u32 began = i >= 5 ? block->guest_cycles - std::min<u32>(list[i - 5].second + 1, block->guest_cycles) : block->guest_cycles + 1;
+			Xbyak::Label miss, held;
+			mov(rax, (uintptr_t)icache.lineOf(line));
+			cmp(byte[rax], 0);
+			je(miss);
+			cmp(dword[rax + Sh4ICache::tagOffset], Sh4ICache::tagOf(line));
+			je(held);
+			L(miss);
+			mov(call_regs[0], line);
+			mov(call_regs[1], std::max(began, issue + 1));
+			mov(call_regs[2], issue);
+			GenCall(strict::codeMiss);
+			L(held);
+		}
+	}
+
 	// Console timing on the recompiler: tells the bus's model how long before the clock counted up to this instruction issues
 	void genAhead(RuntimeBlockInfo* block, const shil_opcode& op)
 	{

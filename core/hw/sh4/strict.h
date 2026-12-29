@@ -12,6 +12,11 @@ extern bool exact;
 // and the bus's model. No instruction cache, no exceptions of the model
 extern bool recompiled;
 // The recompiler's memory accesses while recompiled is true: through the data cache's and the bus's model, as the interpreter's
+// The recompiled code at a block's start, for a line of code the instruction cache does not hold. began, issue: clocks of the block already counted
+// that come after the line's fetch begins and after its first instruction issues
+void codeMiss(u32 address, u32 began, u32 issue);
+// The same for a block of code outside the cache (P2): each word is read over the bus
+void codeUncached(const void *block);
 // Set by the recompiled code before an instruction that may reach memory: clocks of the block already counted that come after that instruction issues
 extern u32 ahead;
 u8 read8(u32 address);

@@ -79,6 +79,9 @@ static void CCN_CCR_write(u32 addr, u32 value)
 		temp.OCI = 0;
 	}
 
+	// Console timing on the recompiler tests the lines themselves: without the cache they hold nothing
+	if (strict::recompiled && !temp.ICE)
+		icache.Invalidate();
 	CCN_CCR=temp;
 }
 

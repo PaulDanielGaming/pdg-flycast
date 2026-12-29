@@ -138,6 +138,33 @@ public:
 		return line.valid && line.address == ((address >> 10) & 0x7ffff) ? line.data : nullptr;
 	}
 
+	// For the recompiler's test in its own code: the line address would be in. Its valid flag is the first byte there, its tag the u32 at tagOffset
+	const void *lineOf(u32 address) const { return &lines[lineIndex(address)]; }
+	static constexpr int tagOffset = 4;
+	static u32 tagOf(u32 address) { return (address >> 10) & 0x7ffff; }
+	// For the recompiler: the line of address is read in if the cache is on and does not hold it. bus.setFetch() has been called.
+	// Returns the clock its first words come in, 0 if nothing was read
+	s64 fill(u32 address)
+	{
+		if (!CCN_CCR.ICE || mmu_enabled() || CCN_MMUCR.AT != 0 || (address >> 29) == 5 || (address >> 29) == 7 || holds(address))
+			return 0;
+		const u32 physAddr = address & 0x1fffffe0;
+		cache_line& line = lines[lineIndex(address)];
+		line.valid = true;
+		line.address = tagOf(address);
+		if (const u8 *memPtr = GetMemPtr(physAddr, sizeof(line.data)))
+			memcpy(line.data, memPtr, sizeof(line.data));
+		else
+		{
+			u32 *p = (u32 *)line.data;
+			for (int i = 0; i < 32; i += 4)
+				*p++ = addrspace::read32(physAddr + i);
+		}
+		const s64 data = bus.fetchLine(physAddr);
+		bus.fetchCached();
+		return data;
+	}
+
 	// The fetch has run on into this line, behind a branch: it is read for nothing. False: it is there already, or not in main memory
 	bool readAhead(u32 address, s64& data)
 	{

@@ -971,6 +971,7 @@ void dec_updateBlockCycles(RuntimeBlockInfo *block, u16 op)
 	{
 		blockPipeline.blockOp(op, state.cpu.rpc, p_sh4rcb->cntx.fpscr.full);
 		block->issueClock[state.cpu.rpc - block->vaddr] = (u16)blockPipeline.blockAt();
+		block->issueList.emplace_back(state.cpu.rpc, (u16)blockPipeline.blockAt());
 	}
 }
 
@@ -982,6 +983,7 @@ bool dec_DecodeBlock(RuntimeBlockInfo* rbi,u32 max_cycles)
 	blk->guest_opcodes = 0;
 	cycleCounter.reset();
 	blk->issueClock.clear();
+	blk->issueList.clear();
 	if (strict::recompiled)
 		blockPipeline.blockBegin();
 	// If full MMU, don't allow the block to extend past the end of the current 4K page

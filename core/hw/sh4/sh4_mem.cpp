@@ -20,6 +20,7 @@
 #include "bus.h"
 #include "hw/sh4/dyna/ngen.h"
 #include <cstdlib>
+#include <algorithm>
 
 //main system mem
 RamRegion mem_b;
@@ -337,6 +338,51 @@ static void trialWrite(u32 address, T data)
 	// (A line dropped by ocbi without being written back is therefore in memory all the same.)
 	if ((address & 0x1c000000) == 0x0c000000 && address < 0xe0000000)
 		addrspace::writet<T>(address, data);
+}
+
+void strict::codeMiss(u32 address, u32 began, u32 issue)
+{
+	const s64 now = (s64)bus.now();
+	bus.setFetch(now - began, now - issue, false);
+	const s64 data = icache.fill(address);
+	// The instruction waits for its line as in the pipeline of the interpreter: until the clock after the first words
+	if (data != 0 && data + 1 > now - (s64)issue)
+		p_sh4rcb->cntx.cycle_counter -= (int)(data + 1 - (now - (s64)issue));
+}
+
+void strict::codeUncached(const void *blockInfo)
+{
+	const RuntimeBlockInfo& block = *(const RuntimeBlockInfo *)blockInfo;
+	const s64 start = (s64)bus.now() - block.guest_cycles;
+	s64 shift = 0;
+	s64 fromClock = start - 1;
+	u32 fromWord = block.vaddr & ~3;
+	const auto& list = block.issueList;
+	for (size_t i = 0; i < list.size(); i++)
+	{
+		const s64 issue = start + list[i].second + shift;
+		s64 began = issue - 1;
+		if (i != 0)
+		{
+			// the fetch is five instructions ahead of the issue and reads on from the word it has
+			const s64 room = i >= 5 ? start + list[i - 5].second + shift + 1 : start;
+			const s64 reach = fromClock + (s64)((list[i].first - fromWord) / 4);
+			began = std::min(std::max(reach, room), issue - 1);
+		}
+		bus.setFetch(began, issue, i == 0);
+		bus.fetchWord(list[i].first & 0x1fffffff);
+		s64 data;
+		bool uncached;
+		if (bus.takeFetched(data, uncached))
+		{
+			if (data + 1 > issue)
+				shift += data + 1 - issue;
+			fromClock = data;
+			fromWord = list[i].first & ~3;
+		}
+	}
+	bus.fetchCached();
+	p_sh4rcb->cntx.cycle_counter -= (int)shift;
 }
 
 u8 strict::read8(u32 address) { return trialRead<u8>(address); }
