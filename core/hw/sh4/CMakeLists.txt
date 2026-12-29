@@ -44,6 +44,8 @@ target_sources(${PROJECT_NAME} PRIVATE
         sh4_interpreter.h
         sh4_interrupts.cpp
         sh4_interrupts.h
+        readout.cpp
+        readout.h
         sh4_mem.cpp
         sh4_mem.h
         sh4_mmr.cpp

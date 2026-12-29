@@ -1,376 +1,811 @@
 // The SH4's pipeline with console timing: the clock each instruction issues in.
-// Two instructions issue in one clock when their groups allow it and neither waits for the other's result (SH7750 hardware manual, 8.3); the latencies are the ones measured on a
-// console (accucast, docs/sh4-timing.md).  Times are the bus's clocks, so a result that is still under way goes on while the bus holds the program.  PIPE=0 in the environment: off.
+// Two instructions issue in one clock when their groups allow it and neither waits for a result. The rules and figures are measured on a console and come from accucast
+// (docs/sh4-timing.md, MIT licence, https://github.com/beigeceleron/accucast).
+// Times here are the pipeline's own: clocks in which it moved. What the bus held it for is added up beside them, so a hold moves all that is under way together.
 #pragma once
 #include "types.h"
-#include "../sh4_opcode_list.h"
+#include "../bus.h"
 #include <algorithm>
 #include <memory>
 
 class Pipeline
 {
-	enum : u8 { Fp = 16, T = 48, Mac, Fpul, Pr, S, Fpscr, Count };
-	enum : u8 { None, Branch, Vector, Divide };
+	enum : u8 { T = 16, S, Gbr, Pr, Mach, Macl, Fpul, FpControl, FpFlags, Sr, Vbr, Ssr, Spc, Sgr, Dbr, Bank, Fp = 32 };
+	enum Group : u8 { MT, EX, BR, LS, FE, CO };
+	enum Kind : u8 { Plain, Branch, Skip, Return };
 
-	struct Op
+	static constexpr u64 bit(int r) { return 1ull << r; }
+	static constexpr u64 Mac = 1ull << Mach | 1ull << Macl;
+
+	// Clocks after issue until the result can be used: forwarded, read from the register file, stored
+	struct Result { u64 regs; u8 use, file, store; };
+
+	struct Shape
 	{
-		u8 sources, dests;
-		u8 source[10];
-		u8 dest[6];
-		u8 read[6], store[6], write[6];	// clocks until a use, a store of the result, another write of the register
-		u8 issue;						// clocks the instruction keeps the next one back
-		u8 unit;
-		u8 fpu;							// clocks the FPU takes no other instruction
-		u8 divide;						// and no other division
-		u8 target;						// a branch: clocks to its target
-		bool branch, slot, always, onTrue;
-		bool isStore;					// its FP source is stored
-		bool late;						// reads its FP sources a clock late: the vector instructions
-		bool copiesFpul;
-		bool usesFpu;
-		bool done;
+		u64 in = 0;						// registers read, forwarded
+		u64 file = 0;					// read from the register file
+		u64 store = 0;					// a store's data
+		u64 late = 0;					// read two stages late
+		u64 writes = 0;					// FPU registers written: another write of them waits writeAfter clocks
+		Result results[4] = {};
+		Group group = MT;
+		Kind kind = Plain;
+		u8 slots = 1;					// issue clocks it takes
+		u8 lockFrom = 0, lockTo = 0;	// clocks it keeps the FPU's first stage from others
+		u8 divider = 0;					// clocks until the divider is free
+		u8 writeAfter = 0;
+		u8 redirect = 0;				// a taken branch: clocks to its target
+		bool always = false, onTrue = false, slot = false;
+		bool fpu = false;				// needs the FPU's first stage the clock after it issues
+		bool refetch = false;			// writes SR: what follows is fetched again
+		bool access = false;			// reads or writes memory
+		bool known = false;
 
-		void in(int r) { source[sources++] = r; }
-		void out(int r, int clocks, int toStore = -1, int toWrite = -1) {
-			dest[dests] = r;
-			read[dests] = clocks;
-			store[dests] = toStore < 0 ? clocks : toStore;
-			write[dests++] = toWrite < 0 ? 0 : toWrite;
+		Shape() = default;
+		Shape(Group g, int slots = 1) : group(g), slots(slots), fpu(g == FE) {}
+		Shape& reads(u64 r) { in |= r; return *this; }
+		Shape& gives(u64 r, int use, int file, int store) {
+			int i = 0;
+			while (results[i].regs != 0)
+				i++;
+			results[i] = { r, (u8)use, (u8)file, (u8)store };
+			return *this;
 		}
+		Shape& gives(u64 r, int use) { return gives(r, use, use, use); }
+		Shape& locks(int from, int to) { lockFrom = from; lockTo = to; return *this; }
+		Shape& rewrite(int clocks) { writeAfter = clocks; return *this; }
+		Shape& branch(int clocks, bool always, bool slot, bool onTrue = false) {
+			kind = Branch; redirect = clocks; this->always = always; this->slot = slot; this->onTrue = onTrue;
+			return *this;
+		}
+		Shape& memory() { access = true; return *this; }
 	};
-	struct Ready { u64 read, store, write; };
+
+	static constexpr int Queue = 5;			// the fetch is this many instructions ahead of the issue
+	static constexpr int TargetLate = 8;	// a target that is not in the cache, of a branch that issued beside an instruction that had waited
+	static constexpr int EarlyWindow = 3;	// instructions after an access to one of the SH4's own registers in which a branch has its target fetched early
+	static constexpr int FillRest = 6;
 
 public:
-	bool on = true;
-
-	// The clock the instruction at pc issues in. now: the clock of the last one, moved on by what held it.
-	u64 issue(u16 code, u32 pc, u64 now, bool tBit, bool doublePrecision)
+	// The instruction at pc is about to be fetched. hits: it is in the instruction cache
+	void fetch(u32 pc, bool hits)
 	{
-		if (!ops)
-			ops = std::make_unique<Op[]>(2 * 65536);
-		Op& o = ops[code | (doublePrecision ? 0x10000 : 0)];
-		if (!o.done)
-			decode(code, doublePrecision, o);
-
-		u64 t = now;
-		bool pair, alone = false;
-		if (toTarget())
+		follow();
+		s64 began, due;
+		const bool target = toTarget();
+		if (target)
 		{
-			pair = false;
-			if (dropsOne)
-				// BT or BF over one instruction: that one is dropped and nothing is fetched
-				t = std::max(t, branchAt + 1);
-			else
+			due = std::max(next, redirect) + held;
+			// While a line is being read the cache answers for no other
+			if (due < fillEnd + 3 + (hits ? 1 : 0))
 			{
-				t = std::max(t + 1, targetAt);
-				// a target in the second half of a 32-bit word issues alone
-				alone = (pc & 2) != 0;
+				due = fillEnd + 4;
+				redirect = due - held;
 			}
-			taken = false;
+			dataLate = targetLate ? TargetLate : 0;
+			targetLate = false;
+			targetEarly = fetchEarly && hits;
+			fetchEarly = false;
+			began = due - 1;
+			fetchFromClock = began;
+			fetchFromWord = pc & ~3;
 		}
 		else
 		{
-			pair = !paired && now == last && unit != CO && o.unit != CO && (unit != o.unit || unit == MT);
-			if (!pair)
-				t++;
+			due = (open ? cyc : next) + held;
+			const s64 reach = fetchFromClock + (s64)((pc - fetchFromWord) / 4);
+			began = std::min(std::max(reach, room()), due - 1);
 		}
-		slotNext = false;
-		const u64 first = t;
-		for (int i = 0; i < o.sources; i++)
+		bus.setFetch(began, due, target);
+	}
+
+	// It issues. Returns the clock
+	u64 issue(u16 code, u32 pc, bool tBit, u32 fpscr, bool blocked)
+	{
+		const Shape& s = shape(code, fpscr);
+		last = &s;
+		delayed = 0;
+		if (heldAgo < 255)
+			heldAgo++;
+		s64 data;
+		bool uncached;
+		if (bus.takeFetched(data, uncached))
 		{
-			const Ready& r = ready[o.source[i]];
-			const bool fp = o.source[i] >= Fp && o.source[i] < T;
-			wait(t, o.isStore && fp ? r.store : o.late && fp && r.read > 0 ? r.read - 1 : r.read);
+			if (uncached)
+			{
+				// Code without the cache comes a word at a time; what is already in goes on
+				const s64 ready = data + 1 - held;
+				if (ready > cyc)
+				{
+					open = false;
+					next = std::max(next, ready);
+				}
+				place(s, pc, true);
+				fetchFromClock = data;
+			}
+			else
+			{
+				place(s, pc, true);
+				held += std::max<s64>(data + 1 + dataLate - clock(), 0);
+				fillEnd = data + FillRest;
+				fetchFromClock = data + dataLate;
+			}
+			fetchFromWord = pc & ~3;
 		}
-		for (int i = 0; i < o.dests; i++)
-			wait(t, ready[o.dest[i]].write);
-		if (o.usesFpu)
-			wait(t, fpuFree);
-		if (o.divide != 0)
-			wait(t, divideFree);
-		pair = pair && t == first;
-		paired = pair || alone;
-		for (int i = 0; i < o.dests; i++)
-			ready[o.dest[i]] = { t + o.read[i], t + o.store[i], t + o.write[i] };
-		if (o.copiesFpul)
-			ready[o.dest[0]].read = std::max(t + 1, ready[Fpul].read);
-		if (o.fpu != 0)
-			fpuFree = t + o.fpu;
-		if (o.divide != 0)
-			divideFree = t + o.divide;
-		if (o.branch)
+		else
+			place(s, pc, true);
+		dataLate = 0;
+		recent[recentAt] = clock();
+		recentAt = (recentAt + 1) % 8;
+		if (s.access)
 		{
-			taken = o.always || tBit == o.onTrue;
-			slotNext = o.slot;
-			branchAt = t;
-			targetAt = t + o.target;
-			dropsOne = !o.slot && (code & 0xff) == 0;
+			accessAt = cyc;
+			accessSecond = second;
 		}
-		unit = o.unit;
-		current = &o;
+		if (s.kind != Plain)
+		{
+			results(s);
+			if (s.always || tBit == s.onTrue)
+				take(s, pc, blocked);
+		}
+		return clock();
+	}
+
+	// Clocks an access waits that comes too soon after the return from an exception
+	int accessWait()
+	{
+		if (!replay || !last->access)
+			return 0;
+		replay = false;
+		delayed = cyc < exceptionReady ? 2 : 0;
+		return delayed;
+	}
+
+	// The instruction has been carried out. (A branch has carried out its delay slot too, and left its results when it issued.)
+	void finish()
+	{
+		if (last->kind != Plain)
+			return;
+		follow();
+		if (bus.takeChipHeld())
+			heldAgo = 0;
+		results(*last);
+	}
+
+	// The instruction just carried out was a BT or BF over one instruction, and taken: that one is dropped
+	bool skips()
+	{
+		const bool s = skipping;
+		skipping = false;
+		return s;
+	}
+	u64 drop(u16 code, u32 pc)
+	{
+		follow();
+		place(shape(code, 0), pc, false);
+		return clock();
+	}
+
+	// The line the fetch had run on into when the branch turned it, or 0
+	u32 ahead()
+	{
+		const u32 l = aheadLine;
+		aheadLine = 0;
+		return l;
+	}
+	void aheadFilled(s64 data) { fillEnd = data + FillRest; }
+
+	// The instruction just issued raised an exception. slow: TRAPA and address errors. Returns the clock before the handler's first instruction
+	u64 exception(bool slow)
+	{
+		follow();
+		// (an access that raises one has not been made: it has not waited)
+		held -= delayed;
+		const s64 start = slow ? std::max(cyc, exceptionReady) : cyc;
+		replay = false;
+		return enter(start + (slow ? 7 : 5));
+	}
+
+	u64 interrupt(bool asleep)
+	{
+		follow();
+		const s64 c = std::max(next, redirected ? redirect : 0) + (asleep ? 16 : 0);
+		return enter(std::max(c + 6, accessAt + 11 - (accessSecond ? 1 : 0)));
+	}
+
+private:
+	s64 clock() const { return cyc + held; }
+	bool toTarget() const { return redirected && !inSlot; }
+	s64 room() const { return recent[(recentAt + 8 - Queue) % 8] + 1; }
+
+	// Time that has passed on the bus's clock since: a hold
+	void follow()
+	{
+		const s64 passed = (s64)bus.now() - clock();
+		if (passed < 0 || passed > 100000000)
+		{
+			// a reset or a loaded state
+			clear();
+			held = (s64)bus.now() - cyc;
+			fillEnd = accessAt = exceptionReady = 0;
+			replay = false;
+			std::fill(std::begin(recent), std::end(recent), 0);
+			fetchFromClock = 0;
+		}
+		else
+			held += passed;
+	}
+
+	void clear()
+	{
+		next = cyc + 1;
+		open = redirected = inSlot = second = targetLate = skipping = fetchEarly = targetEarly = false;
+		aheadLine = 0;
+		dataLate = 0;
+		for (Ready& r : ready)
+			r = {};
+		for (Lock& l : locks)
+			l = {};
+		lockEnd = 0;
+		dividerFree = 0;
+	}
+
+	u64 enter(s64 first)
+	{
+		redirected = inSlot = targetLate = fetchEarly = open = skipping = false;
+		aheadLine = 0;
+		heldAgo = 255;
+		cyc = first - 1;
+		next = first;
+		for (int r : { Ssr, Spc, Sgr })
+			ready[r].use = first + 2;
+		return clock();
+	}
+
+	void take(const Shape& s, u32 pc, bool blocked)
+	{
+		if (s.kind == Skip)
+		{
+			skipping = true;
+			return;
+		}
+		if (s.kind == Return && blocked)
+		{
+			exceptionReady = cyc + s.redirect + 2;
+			replay = true;
+		}
+		redirect = cyc + s.redirect;
+		redirected = true;
+		inSlot = s.slot;
+		targetLate = second && waited;
+		fetchEarly = heldAgo <= EarlyWindow;
+
+		// The fetch runs on past the branch until it is turned. If it has got to the next line by then and that is not in the cache, it is read
+		const u32 at = pc & 0x1f;
+		if (at < 20 || (s.slot && at == 30))
+			return;
+		const u32 line = (pc & ~0x1f) + 0x20;
+		const s64 reach = fetchFromClock + (s64)((line - fetchFromWord) / 4);
+		s64 from;
+		if (at >= 24)
+			from = room();
+		else
+		{
+			const int between = (line - pc) / 2;
+			if (between <= Queue)
+				from = recent[(recentAt + 8 - 1 - (Queue - between)) % 8] + 1;
+			else if (s.slot && between == Queue + 1)
+				from = clock() + 1;
+			else
+				return;
+			if (reach > clock() + 1)
+				return;
+		}
+		aheadLine = line;
+		bus.setFetch(std::max(reach, from), 0, false);
+	}
+
+	template<typename F>
+	static void each(u64 regs, F f)
+	{
+		for (; regs != 0; regs &= regs - 1)
+			f(ctz(regs));
+	}
+	static int ctz(u64 v)
+	{
+#ifdef _MSC_VER
+		unsigned long i;
+		_BitScanForward64(&i, v);
+		return i;
+#else
+		return __builtin_ctzll(v);
+#endif
+	}
+
+	s64 need(const Shape& s) const
+	{
+		s64 t = 0;
+		each(s.in, [&](int r) { t = std::max(t, ready[r].use); });
+		each(s.file, [&](int r) { t = std::max(t, ready[r].file); });
+		each(s.store, [&](int r) { t = std::max(t, ready[r].store); });
+		each(s.late, [&](int r) { t = std::max(t, ready[r].use - 2); });
+		each(s.writes, [&](int r) { t = std::max(t, ready[r].write); });
+		if (s.divider != 0)
+			t = std::max(t, dividerFree);
 		return t;
 	}
 
-	// The instruction has been carried out; the bus held it for waited clocks. Returns the clock the next one starts from.
-	u64 finish(u64 t, int waited)
+	// The first clock from c on in which an FPU operation finds the first stage free the clock after
+	s64 stageFree(s64 c) const
 	{
-		if (waited > 0)
-			for (int i = 0; i < current->dests; i++)
-				if (current->read[i] > 1)
+		if (lockEnd <= c)
+			return c;
+		for (bool again = true; again; )
+		{
+			again = false;
+			for (const Lock& l : locks)
+				if (l.from <= c + 1 && c + 1 <= l.to)
 				{
-					Ready& r = ready[current->dest[i]];
-					r.read += waited;
-					r.store += waited;
+					c = l.to;
+					again = true;
 				}
-		last = t + waited + current->issue - 1;
-		return last;
-	}
-	// Which instruction issue() was last asked about: a branch carries out its delay slot itself
-	const void *instruction() const { return current; }
-	// The next instruction is a taken branch's target, looked for since
-	bool toTarget() const { return taken && !slotNext; }
-	u64 branchClock() const { return branchAt; }
-
-private:
-	static void wait(u64& t, u64 until) {
-		// (a time far ahead is from before a reset or a loaded state)
-		if (until > t && until < t + 100)
-			t = until;
+		}
+		return c;
 	}
 
-	static void decode(u16 code, bool dbl, Op& o)
+	static bool pairs(Group a, Group b) {
+		return a == MT && b == MT ? true : a != CO && b != CO && a != b;
+	}
+
+	void place(const Shape& s, u32 pc, bool real)
 	{
-		const sh4_opcodelistentry *e = OpDesc[code];
-		const int n = (code >> 8) & 15, m = (code >> 4) & 15, l = code & 15, low = code & 0xff;
-		const int fn = Fp + n, fm = Fp + m;
-		o = Op();
-		o.done = true;
-		o.issue = std::max<int>(e->IssueCycles, 1);
-		o.unit = e->unit;
-		auto in = [&o](int r) { o.in(r); };
-		auto out = [&o](int r, int c) { o.out(r, c); };
+		bool target = false;
+		if (inSlot)
+			inSlot = false;
+		else if (redirected)
+		{
+			target = true;
+			redirected = false;
+			open = false;
+			targetLate = false;
+		}
+		const s64 ready = real ? need(s) : 0;
+		// (an instruction at the end of a 1 KB page does not issue with the next)
+		second = open && pairs(openGroup, s.group) && ready <= cyc && (openPc & 0x3fe) != 0x3fe
+				&& (!s.fpu || stageFree(cyc) == cyc);
+		if (second)
+		{
+			open = false;
+			return;
+		}
+		const s64 from = target ? std::max(next, redirect) : next;
+		s64 c = std::max(from, ready);
+		if (s.fpu && real)
+			c = stageFree(c);
+		cyc = c;
+		next = c + s.slots;
+		waited = c > from;
+		// a target in the second half of a 32-bit word issues alone, unless it was fetched early
+		const bool alone = target && (pc & 2) != 0 && !targetEarly;
+		if (target)
+			targetEarly = false;
+		open = s.slots == 1 && s.group != CO && !alone;
+		openGroup = s.group;
+		openPc = pc;
+	}
+
+	void results(const Shape& s)
+	{
+		for (const Result& d : s.results)
+		{
+			if (d.regs == 0)
+				break;
+			// A slow result can land after a later instruction has written the register: readers wait for all writes under way
+			each(d.regs, [&](int r) {
+				ready[r].use = std::max(ready[r].use, cyc + d.use);
+				ready[r].file = std::max(ready[r].file, cyc + d.file);
+				ready[r].store = std::max(ready[r].store, cyc + d.store);
+			});
+		}
+		if (s.writeAfter != 0)
+			each(s.writes, [&](int r) { ready[r].write = std::max(ready[r].write, cyc + s.writeAfter); });
+		if (s.lockTo != 0)
+		{
+			Lock *l = &locks[0];
+			for (Lock& o : locks)
+				if (o.to < l->to)
+					l = &o;
+			*l = { cyc + s.lockFrom, cyc + s.lockTo };
+			lockEnd = std::max(lockEnd, l->to);
+		}
+		if (s.divider != 0)
+			dividerFree = cyc + s.divider;
+		if (s.refetch)
+		{
+			redirect = next;
+			redirected = true;
+			inSlot = false;
+		}
+	}
+
+	// ---- what each instruction is
+
+	const Shape& shape(u16 code, u32 fpscr)
+	{
+		if (!shapes)
+			shapes = std::make_unique<Shape[]>(0xf000 + 0x1000 * 8);
+		Shape& s = shapes[code < 0xf000 ? code : 0xf000 + (code & 0xfff) * 8 + ((fpscr >> 19) & 7)];
+		if (!s.known)
+		{
+			s = code < 0xf000 ? integer(code) : fpu(code, fpscr);
+			for (const Result& d : s.results)
+				s.writes |= d.regs;
+			s.writes &= ~0ull << Fp | bit(Fpul);
+			s.known = true;
+		}
+		return s;
+	}
+
+	static u64 control(int m)
+	{
+		static constexpr u8 regs[] = { Sr, Gbr, Vbr, Ssr, Spc };
+		return bit(m >= 8 ? (int)Bank : m < 5 ? (int)regs[m] : (int)Sr);
+	}
+
+	// LDS, LDC and their forms from memory
+	static Shape loadControl(u64 rm, u64 own, int m, bool system)
+	{
+		const auto co = [&](int slots) { Shape s(CO, slots); s.reads(rm); if (own) s.gives(own, 1).memory(); return s; };
+		if (system)
+		{
+			if (m == 5)
+				return own ? co(1).gives(bit(Fpul), 2, 3, 2) : Shape(LS).reads(rm).gives(bit(Fpul), 1, 3, 1);
+			if (m == 6)
+				return co(1).reads(bit(FpControl)).gives(bit(FpControl) | bit(FpFlags), 4).locks(2, 4);
+			if (m == 2)
+				return co(2).gives(bit(Pr), 3);
+			if (m == 15)
+				return co(1).gives(bit(Dbr), 3);
+			return co(1).gives(bit(m == 0 ? Mach : Macl), 3).locks(2, 3);
+		}
+		if (m == 0)
+		{
+			Shape s = co(5).gives(bit(Sr) | bit(T) | bit(S), 5);
+			s.refetch = true;
+			return s;
+		}
+		return co(m == 1 ? 3 : 1).gives(control(m), 3);
+	}
+
+	// STS, STC and their forms to memory
+	static Shape storeControl(u64 rn, bool memory, int m, bool system)
+	{
+		const auto co = [&](int slots, u64 regs, int clocks) {
+			Shape s(CO, slots);
+			s.reads(regs);
+			if (memory)
+				s.reads(rn).gives(rn, 1).memory();
+			else
+				s.gives(rn, clocks);
+			return s;
+		};
+		if (system)
+			switch (m)
+			{
+			case 0: return co(1, bit(Mach), 3);
+			case 1: return co(1, bit(Macl), 3);
+			case 2: return co(2, bit(Pr), 2);
+			case 3: return co(3, bit(Sgr), 3);
+			case 5:
+				if (memory)
+					return co(1, bit(Fpul), 1);
+				else
+				{
+					Shape s(LS);
+					s.late = bit(Fpul);
+					return s.gives(rn, 3);
+				}
+			case 6: return co(1, bit(FpControl) | bit(FpFlags), 3);
+			default: return co(2, bit(Dbr), 2);
+			}
+		return co(2, m == 0 ? bit(Sr) | bit(T) | bit(S) : control(m), 2);
+	}
+
+	static Shape integer(u16 code)
+	{
+		const int m = (code >> 4) & 15, l = code & 15, low = code & 0xff;
+		const u64 rn = bit((code >> 8) & 15), rm = bit(m), r0 = bit(0), t = bit(T);
+		const auto load = [&](u64 regs, u64 to) { return Shape(LS).reads(regs).gives(to, 2).memory(); };
+		const auto store = [&](u64 regs) { return Shape(LS).reads(regs).memory(); };
+		const auto alu = [&](u64 regs, u64 to) { return Shape(EX).reads(regs).gives(to, 1); };
+		const auto test = [&](u64 regs) { return Shape(MT).reads(regs).gives(t, 1); };
+		const auto multiply = [&](u64 to) { return Shape(CO, 2).reads(rn | rm).gives(to, 4).locks(3, 4); };
+		const auto accumulate = [&]() {
+			return Shape(CO, 2).reads(rn | rm | Mac | bit(S)).gives(rn | rm, 2).gives(Mac, 4).locks(3, 4).memory();
+		};
+		const auto jump = [&](u64 regs, bool call) {
+			Shape s(CO, 2);
+			s.reads(regs);
+			if (call)
+				s.gives(bit(Pr), 3);
+			return s.branch(3, true, true);
+		};
 		switch (code >> 12)
 		{
 		case 0:
-			if (l >= 4 && l <= 6) { in(n); in(m); in(0); }
-			else if (l >= 12 && l <= 14) { in(m); in(0); out(n, 2); }
-			else if (l == 7) { in(n); in(m); out(Mac, 4); o.fpu = 4; }
-			else if (low == 0x1a || low == 0x0a) { in(Mac); out(n, 3); }
-			else if (low == 0x5a) { out(n, 1); o.copiesFpul = true; }
-			else if (low == 0x6a) { in(Fpscr); out(n, 1); }
-			else if (low == 0x2a) { in(Pr); out(n, 2); }
-			else if (low == 0x29) { in(T); out(n, 1); }
-			else if (low == 0xc3) { in(n); in(0); }
-			else if (low == 0x23 || low == 0x03) { in(n); branch(o, 3, true); if (low == 0x03) out(Pr, 3); }
-			else if (l == 3) in(n);
-			else if (code == 0x000b) { in(Pr); branch(o, 3, true); }
-			else if (code == 0x002b) branch(o, 6, true);
-			else if (l == 2) out(n, 2);
-			else if (code == 0x0008 || code == 0x0018) out(T, 1);
-			else if (code == 0x0048 || code == 0x0058) { o.issue = 1; in(S); out(S, 3); }
-			else if (code == 0x0028) { out(Mac, 1); o.fpu = 3; }
-			break;
-		case 1:
-			in(n); in(m);
-			break;
+			switch (l)
+			{
+			case 2: return storeControl(rn, false, m, false);
+			case 3:
+				if (m == 0 || m == 2)
+					return jump(rn, m == 0);
+				return store(m == 12 ? rn | r0 : rn);						// PREF, OCBI, OCBP, OCBWB, MOVCA.L
+			case 4: case 5: case 6: return store(rn | rm | r0);
+			case 7: return multiply(bit(Macl));
+			case 8:
+				switch (m)
+				{
+				case 0: case 1: return Shape(MT).gives(t, 1);
+				case 2: return Shape(CO).gives(Mac, 3).locks(2, 3);
+				case 3: return Shape(CO, 3);
+				default: return Shape(CO).reads(bit(S)).gives(bit(S), 3);
+				}
+			case 9:
+				if (m == 1) return Shape(EX).gives(t, 1);
+				if (m == 2) return alu(t, rn);
+				return Shape(MT);
+			case 10: return storeControl(rn, false, m, true);
+			case 11:
+				if (m == 0) return jump(bit(Pr), false);
+				if (m == 1) return Shape(CO, 4);
+				if (m == 2)
+				{
+					Shape s = Shape(CO, 5).reads(bit(Ssr) | bit(Spc)).branch(7, true, true);
+					s.kind = Return;
+					return s;
+				}
+				return Shape(MT);
+			case 12: case 13: case 14: return load(rm | r0, rn);
+			case 15: return accumulate();
+			default: return Shape(MT);
+			}
+		case 1: return store(rn | rm);
 		case 2:
-			in(n); in(m);
-			if (l >= 4 && l <= 6) out(n, 1);
-			else if (l == 7 || l == 8 || l == 12) out(T, 1);
-			else if (l >= 14) { out(Mac, 4); o.fpu = 4; }
-			else if (l > 2) out(n, 1);
-			break;
+			switch (l)
+			{
+			case 0: case 1: case 2: return store(rn | rm);
+			case 4: case 5: case 6: return store(rn | rm).gives(rn, 1);
+			case 7: return alu(rn | rm, t);
+			case 8: case 12: return test(rn | rm);
+			case 14: case 15: return multiply(bit(Macl));
+			case 3: return Shape(MT);
+			default: return alu(rn | rm, rn);
+			}
 		case 3:
-			in(n); in(m);
-			if (l == 0 || l == 2 || l == 3 || l == 6 || l == 7) out(T, 1);
-			else if (l == 5 || l == 13) { out(Mac, 4); o.fpu = 4; }
-			else
+			switch (l)
 			{
-				const bool carry = l == 4 || l == 10 || l == 14;
-				if (carry) in(T);
-				out(n, 1);
-				if (carry || l == 11 || l == 15) out(T, 1);
+			case 0: case 2: case 3: case 6: case 7: return test(rn | rm);
+			case 5: case 13: return multiply(Mac);
+			case 4: case 10: case 14: return alu(rn | rm | t, rn | t);
+			case 11: case 15: return alu(rn | rm, rn | t);
+			case 8: case 12: return alu(rn | rm, rn);
+			default: return Shape(MT);
 			}
-			break;
 		case 4:
-			in(n);
-			if (l == 12 || l == 13) { in(m); out(n, 1); }
-			else if (l == 0) { out(n, 1); out(T, 1); }
-			else if (l == 1 || l == 5 || l == 4)
+			switch (l)
 			{
-				if (code & 0x20) in(T);
-				if (m != 1 || l == 4) out(n, 1);
-				out(T, 1);
+			case 0: return alu(rn, rn | t);
+			case 1: case 5: return m == 1 ? test(rn) : alu(l == 5 && m == 2 ? rn | t : rn, rn | t);
+			case 4: return alu(m == 2 ? rn | t : rn, rn | t);
+			case 8: case 9: return alu(rn, rn);
+			case 2: return storeControl(rn, true, m, true);
+			case 3: return storeControl(rn, true, m, false);
+			case 6: return loadControl(rn, rn, m, true);
+			case 7: return loadControl(rn, rn, m, false);
+			case 10: return loadControl(rn, 0, m, true);
+			case 14: return loadControl(rn, 0, m, false);
+			case 11: return m == 1 ? Shape(CO, 5).reads(rn).gives(t, 5).memory() : jump(rn, m == 0);
+			case 12: case 13: return alu(rn | rm, rn);
+			case 15: return accumulate();
+			default: return Shape(MT);
 			}
-			else if (l == 8 || l == 9) out(n, 1);
-			else if (l == 11 && m == 1) out(T, 1);						// TAS.B
-			else if (l == 11) { branch(o, 3, true); if (m == 0) out(Pr, 3); }
-			else if (l == 10 && m == 6) out(Fpscr, 6);
-			else if (l == 10) out(m == 5 ? Fpul : m == 2 ? Pr : Mac, m == 5 ? 1 : 3);
-			else if (l == 2) { in(m == 5 ? Fpul : m == 2 ? Pr : m == 6 ? Fpscr : Mac); out(n, 1); }
-			else if (l == 6) { out(n, 1); if (m == 6) out(Fpscr, 6); else out(m == 5 ? Fpul : m == 2 ? Pr : Mac, 2); }
-			else if (low == 0x0e) o.issue = 5;							// LDC Rm,SR
-			break;
-		case 5:
-			in(m); out(n, 2);
-			break;
+		case 5: return load(rm, rn);
 		case 6:
-			in(m);
-			if (l <= 2) out(n, 2);
-			else if (l >= 4 && l <= 6) { out(m, 1); out(n, 2); }
-			else if (l == 3) out(n, 0);
-			else
-			{
-				if (l == 10) { in(T); out(T, 1); }
-				out(n, 1);
-			}
-			break;
-		case 7:
-			in(n); out(n, 1);
-			break;
+			if (l < 3) return load(rm, rn);
+			if (l == 3) return Shape(MT).reads(rm).gives(rn, 0);
+			if (l < 7) return Shape(LS).reads(rm).gives(rm, 1).gives(rn, 2).memory();
+			if (l == 10) return alu(rm | t, rn | t);
+			return alu(rm, rn);
+		case 7: return alu(rn, rn);
 		case 8:
-			if (n <= 1) { in(m); in(0); }
-			else if (n == 4 || n == 5) { in(m); out(0, 2); }
-			else if (n == 8) { in(0); out(T, 1); }
-			else
+			switch ((code >> 8) & 15)
 			{
-				in(T);
-				branch(o, 2, false);
-				o.slot = n >= 13;
-				o.onTrue = n == 9 || n == 13;
+			case 0: case 1: return store(rm | r0);
+			case 4: case 5: return load(rm, r0);
+			case 8: return test(r0);
+			case 9: case 11: case 13: case 15:
+			{
+				const int n = (code >> 8) & 15;
+				Shape s = Shape(BR).reads(t).branch(2, false, n >= 13, n == 9 || n == 13);
+				if (n < 13 && low == 0)
+					s.kind = Skip;
+				return s;
 			}
-			break;
-		case 9:
-		case 13:
-			out(n, 2);
-			break;
-		case 10:
-			branch(o, 2, true);
-			break;
-		case 11:
-			branch(o, 2, true); out(Pr, 3);
-			break;
+			default: return Shape(MT);
+			}
+		case 9: case 13: return load(0, rn);
+		case 10: return Shape(BR).branch(2, true, true);
+		case 11: return Shape(BR).gives(bit(Pr), 3).branch(2, true, true);
 		case 12:
-			if (n < 3) in(0);
-			else if (n == 3) o.issue = 10;								// TRAPA: with the entry
-			else if (n == 8) { in(0); out(T, 1); }
-			else if (n >= 9 && n <= 11) { in(0); out(0, 1); }
-			else if (n >= 4 && n <= 7) out(0, n == 7 ? 1 : 2);
-			break;
-		case 14:
-			out(n, 1);
-			break;
-		case 15:
-			fpu(code, dbl, o, n, m, l, fn, fm);
-			break;
+			switch ((code >> 8) & 15)
+			{
+			case 0: case 1: case 2: return store(bit(Gbr) | r0);
+			case 3: return Shape(CO);										// TRAPA: its entry is exception()'s
+			case 4: case 5: case 6: return load(bit(Gbr), r0);
+			case 7: return Shape(EX).gives(r0, 1);
+			case 8: return test(r0);
+			case 12: return Shape(CO, 3).reads(r0 | bit(Gbr)).gives(t, 3).memory();
+			case 13: case 14: case 15: return Shape(CO, 4).reads(r0 | bit(Gbr)).memory();
+			default: return alu(r0, r0);
+			}
+		default: return Shape(EX).gives(rn, 1);								// MOV #imm,Rn
 		}
 	}
 
-	static void branch(Op& o, int target, bool always)
+	static Shape fpu(u16 code, u32 fpscr)
 	{
-		o.branch = true;
-		o.target = target;
-		o.always = always;
-		o.slot = always;
-	}
-
-	static void fpu(u16 code, bool dbl, Op& o, int n, int m, int l, int fn, int fm)
-	{
-		auto in = [&o](int r) { o.in(r); };
-		o.usesFpu = o.unit == FE;
-		if (o.usesFpu)
-			o.in(Fpscr);
-		// the result of a double: its high word a clock after its low one
-		auto pairOut = [&o](int r, int c, int w) { o.out(r & ~1, c, c - 1, w); o.out(r | 1, c - 1, c - 1, w); };
-		auto both = [&o, dbl](int r) { if (dbl) { o.in(r & ~1); o.in(r | 1); } else o.in(r); };
+		const bool dbl = (fpscr >> 19) & 1, pairMoves = (fpscr >> 20) & 1, bank = (fpscr >> 21) & 1;
+		const int n = (code >> 8) & 15, m = (code >> 4) & 15, l = code & 15;
+		const auto fr = [bank](int r, bool other = false) { return bit(Fp + (bank != other ? 16 : 0) + (r & 15)); };
+		const auto dr = [&](int r) { return fr(r & 14) | fr(r | 1); };
+		const auto moved = [&](int r) { return !pairMoves ? fr(r) : fr(r & 14, r & 1) | fr(r | 1, r & 1); };
+		const u64 rn = bit(n), rm = bit(m), r0 = bit(0), fpul = bit(Fpul), flags = bit(FpFlags);
+		// moves are of the load and store group: at once to a reader, in the register file three clocks on
+		const auto move = [](Shape s, u64 to, int clocks) { return s.gives(to, clocks, 3, clocks); };
+		const auto stored = [&](Shape s) { s.store = moved(m); return s.memory(); };
+		const auto op = [](u64 regs) { return Shape(FE).reads(regs | bit(FpControl)); };
+		const auto opFile = [](u64 regs) { Shape s = Shape(FE).reads(bit(FpControl)); s.file = regs; return s; };
+		// the low word of a double comes first, the high one a clock later
+		const auto pairOut = [&](Shape s, int clocks) { return s.gives(fr(n & 14), clocks + 1, clocks + 1, clocks).gives(fr(n | 1), clocks); };
+		const u64 fn = fr(n), fm = fr(m);
 		switch (l)
 		{
-		case 0: case 1: case 2:											// FADD, FSUB, FMUL
-			both(fn); both(fm);
-			if (dbl) { pairOut(fn, 8, 6); o.fpu = 6; }
-			else { o.out(fn, 3, 2, 1); o.fpu = 1; }
-			break;
-		case 3:															// FDIV
-			both(fn); both(fm);
-			if (dbl) { pairOut(fn, 25, 24); o.fpu = 2; o.divide = 23; }
-			else { o.out(fn, 12, 11, 11); o.fpu = 1; o.divide = 10; }
-			break;
-		case 4: case 5:
-			both(fn); both(fm);
-			o.out(T, dbl ? 3 : 2);
-			if (dbl) { o.issue = 2; o.unit = CO; }
-			break;
-		case 6: in(m); in(0); o.out(fn, 2); break;
-		case 7: in(n); in(0); in(fm); o.isStore = true; break;
-		case 8: in(m); o.out(fn, 2); break;
-		case 9: in(m); o.out(m, 1); o.out(fn, 2); break;
-		case 10: in(n); in(fm); o.isStore = true; break;
-		case 11: in(n); in(fm); o.out(n, 1); o.isStore = true; break;
-		case 12: in(fm); o.out(fn, 0); break;
-		case 14: in(Fp); in(fm); in(fn); o.out(fn, 3, 2, 1); o.fpu = 1; break;
+		case 0: case 1: case 2:												// FADD, FSUB, FMUL
+			if (dbl) return pairOut(opFile(dr(n) | dr(m)), 7).gives(flags, 9).locks(1, 6).rewrite(6);
+			return op(fn | fm).gives(fn, 3, 3, 2).gives(flags, 4).rewrite(1);
+		case 3:																// FDIV
+			if (dbl)
+			{
+				Shape s = pairOut(opFile(dr(n) | dr(m)), 24).gives(flags, 26).locks(22, 24).rewrite(24);
+				s.divider = 21;
+				return s;
+			}
+			else
+			{
+				Shape s = op(fn | fm).gives(fn, 12, 12, 11).gives(flags, 13).locks(10, 10).rewrite(11);
+				s.divider = 10;
+				return s;
+			}
+		case 4: case 5:														// FCMP
+			if (dbl)
+			{
+				Shape s = Shape(CO, 2).reads(bit(FpControl)).gives(bit(T), 3).gives(flags, 5).locks(1, 2);
+				s.file = dr(n) | dr(m);
+				s.fpu = true;
+				return s;
+			}
+			return op(fn | fm).gives(bit(T), 2).gives(flags, 4);
+		case 6: return move(Shape(LS).reads(rm | r0).memory(), moved(n), 2);
+		case 7: return stored(Shape(LS).reads(rn | r0));
+		case 8: return move(Shape(LS).reads(rm).memory(), moved(n), 2);
+		case 9: return move(Shape(LS).reads(rm).gives(rm, 1).memory(), moved(n), 2);
+		case 10: return stored(Shape(LS).reads(rn));
+		case 11: return stored(Shape(LS).reads(rn).gives(rn, 1));
+		case 12: return move(Shape(LS).reads(moved(m)), moved(n), 0);
+		case 14:															// FMAC
+			if (dbl) return op(0);
+			return op(fn | fm | fr(0)).gives(fn, 3, 3, 2).gives(flags, 4).rewrite(1);
 		case 13:
 			switch (m)
 			{
-			case 0: in(Fpul); o.out(fn, 0); break;						// FSTS
-			case 1: in(fn); o.out(Fpul, 0); break;						// FLDS
-			case 2:														// FLOAT
-				in(Fpul);
-				if (dbl) { pairOut(fn, 4, 2); o.fpu = 2; }
-				else { o.out(fn, 3, 2, 1); o.fpu = 1; }
-				break;
-			case 3:														// FTRC
-				both(fn);
-				o.out(Fpul, dbl ? 4 : 3, 2, dbl ? 2 : 1);
-				o.fpu = dbl ? 2 : 1;
-				break;
-			case 4: case 5: in(fn); o.out(fn, 0); break;
-			case 6:														// FSQRT
-				both(fn);
-				if (dbl) { pairOut(fn, 24, 23); o.fpu = 2; o.divide = 22; }
-				else { o.out(fn, 11, 10, 10); o.fpu = 1; o.divide = 9; }
-				break;
-			case 7: in(fn); o.out(fn, 6, 5, 4); o.fpu = 3; break;		// FSRRA
-			case 8: case 9: o.out(fn, 0); break;
-			case 10: in(Fpul); pairOut(fn, 4, 2); o.fpu = 2; break;		// FCNVSD
-			case 11: in(fn & ~1); in(fn | 1); o.out(Fpul, 4, 2, 2); o.fpu = 2; break;
-			case 14:													// FIPR
+			case 0: return move(Shape(LS).reads(fpul), fn, 0);				// FSTS
+			case 1: return move(Shape(LS).reads(fn), fpul, 0);				// FLDS
+			case 2:															// FLOAT
+				if (dbl) return pairOut(opFile(fpul), 3).gives(flags, 5).locks(1, 2).rewrite(2);
+				return op(fpul).gives(fn, 3, 3, 2).gives(flags, 4).rewrite(1);
+			case 3:															// FTRC
+				if (dbl) return opFile(dr(n)).gives(fpul, 4).gives(flags, 5).locks(1, 2).rewrite(2);
+				return op(fn).gives(fpul, 3).gives(flags, 4).rewrite(1);
+			case 4: case 5: return move(Shape(LS).reads(fn), fn, 0);
+			case 6:															// FSQRT
+				if (dbl)
+				{
+					Shape s = pairOut(opFile(dr(n)), 23).gives(flags, 25).locks(21, 23).rewrite(23);
+					s.divider = 20;
+					return s;
+				}
+				else
+				{
+					Shape s = op(fn).gives(fn, 11, 11, 10).gives(flags, 12).locks(9, 9).rewrite(10);
+					s.divider = 9;
+					return s;
+				}
+			case 7:															// FSRRA
+				if (dbl) return op(0);
+				return opFile(fn).gives(fn, 6, 6, 5).gives(flags, 7).locks(2, 4).rewrite(4);
+			case 8: case 9: return move(Shape(LS), fn, 0);
+			case 10:														// FCNVSD
+				if (dbl) return pairOut(opFile(fpul), 3).gives(flags, 5).locks(1, 2).rewrite(2);
+				return op(fpul).gives(fn, 3).gives(flags, 4).rewrite(1);
+			case 11:														// FCNVDS
+				if (dbl) return opFile(dr(n)).gives(fpul, 4).gives(flags, 5).locks(1, 2).rewrite(2);
+				return op(fn).gives(fpul, 3).gives(flags, 4).rewrite(1);
+			case 14:														// FIPR
 			{
-				const int a = Fp + (n & 12), b = Fp + (n & 3) * 4;
-				for (int i = 0; i < 4; i++) { in(a + i); in(b + i); }
-				o.out(a + 3, 5, 3, 2);
-				o.fpu = 2;
-				o.late = true;
-				break;
+				if (dbl) return op(0);
+				const int a = n & 12, b = (n & 3) * 4;
+				u64 v = 0;
+				for (int i = 0; i < 4; i++)
+					v |= fr(a + i) | fr(b + i);
+				return opFile(v).gives(fr(a + 3), 4, 4, 3).gives(flags, 5).locks(2, 2).rewrite(2);
 			}
 			case 15:
-				if ((n & 3) == 1)										// FTRV
+				if ((n & 3) == 1)											// FTRV
 				{
-					static constexpr int use[] = { 6, 7, 7, 8 }, store[] = { 5, 5, 5, 6 };
-					const int a = Fp + (n & 12);
-					for (int i = 0; i < 4; i++) { in(a + i); o.out(a + i, use[i], store[i], 5); }
-					o.fpu = 3;
-					o.late = true;
+					if (dbl) return op(0);
+					const int a = n & 12;
+					u64 v = 0;
+					for (int i = 0; i < 16; i++)
+						v |= fr(i, true);
+					for (int i = 0; i < 4; i++)
+						v |= fr(a + i);
+					return opFile(v).gives(fr(a) | fr(a + 1), 5).gives(fr(a + 2), 6, 6, 5).gives(fr(a + 3), 7, 7, 6).gives(flags, 8).locks(2, 5).rewrite(5);
 				}
-				else if ((n & 1) == 0)									// FSCA
+				if ((n & 1) == 0)											// FSCA
 				{
-					in(Fpul);
-					o.out(fn, 6, 5, 5);
-					o.out(fn + 1, 7, 6, 5);
-					o.fpu = 3;
+					if (dbl) return op(0);
+					return op(fpul).gives(fn, 6, 6, 5).gives(fr(n | 1), 7, 7, 6).locks(2, 5).rewrite(5);
 				}
-				break;
+				return Shape(FE);											// FSCHG, FRCHG
 			}
-			break;
+			return Shape(FE);
+		default: return Shape(FE);
 		}
 	}
 
-	std::unique_ptr<Op[]> ops;
-	const Op *current = nullptr;
-	Ready ready[Count] = {};
-	u64 fpuFree = 0, divideFree = 0;
-	u64 last = 0;						// the clock the last instruction left the next one
-	int unit = CO;
-	bool paired = false;
-	bool taken = false, slotNext = false, dropsOne = false;
-	u64 branchAt = 0, targetAt = 0;
+	struct Ready { s64 use, file, store, write; };
+	struct Lock { s64 from, to; };
+
+	std::unique_ptr<Shape[]> shapes;
+	const Shape *last = nullptr;
+	s64 cyc = 1000;						// the clock of the last issue
+	s64 next = 1001;					// the first the next can be in
+	s64 held = 0;						// clocks the bus has held the pipeline
+	bool open = false;					// the instruction of that clock can take a partner
+	Group openGroup = CO;
+	u32 openPc = 0;
+	bool second = false;				// the last one was a partner
+	bool waited = false;
+	bool redirected = false;			// a branch has been taken: its target can issue from redirect on
+	bool inSlot = false;				// its delay slot comes first
+	bool skipping = false;
+	s64 redirect = 0;
+	bool targetLate = false, fetchEarly = false, targetEarly = false;
+	int heldAgo = 255;
+	Ready ready[64] = {};
+	Lock locks[4] = {};
+	s64 lockEnd = 0;
+	s64 dividerFree = 0;
+	s64 exceptionReady = 0;				// after a return from an exception: when the next one can start
+	bool replay = false;
+	int delayed = 0;
+	s64 accessAt = 0;
+	bool accessSecond = false;
+	s64 fillEnd = 0;					// the instruction cache has its last line in
+	s64 fetchFromClock = 0;				// where the fetch last started afresh
+	u32 fetchFromWord = 0;
+	s64 dataLate = 0;
+	u32 aheadLine = 0;
+	s64 recent[8] = {};
+	int recentAt = 0;
 };

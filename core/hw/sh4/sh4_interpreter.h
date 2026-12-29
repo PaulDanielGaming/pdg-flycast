@@ -26,6 +26,8 @@ protected:
 private:
 	template<bool Strict>
 	void execute(u16 op);
+	void pass(u64 clock);
+	u32 slotAt = ~0u;
 	template<bool Strict>
 	void runLoop();
 	void ExecuteOpcode(u16 op);

@@ -17,6 +17,7 @@
     along with Flycast.  If not, see <https://www.gnu.org/licenses/>.
  */
 #include "gui.h"
+#include "hw/sh4/readout.h"
 #include "rend/osd.h"
 #include "cfg/cfg.h"
 #include "imgui.h"
@@ -1439,6 +1440,8 @@ void gui_draw_osd()
 		if (!toast.draw())
 		{
 			std::string message = getFPSNotification();
+			if (const std::string figures = readout.text(); !figures.empty())
+				message += (message.empty() ? "" : "  ") + figures;
 			if (!message.empty())
 			{
 				const float maxW = uiScaled(640.f);

@@ -50,11 +50,12 @@ static Device device(u32 addr)
 		return { 97, 8, 24 };			// video memory, 64 bit
 	case 0x05:
 	case 0x07:
+		return { 92, 8, 24 };			// video memory, 32 bit
 	case 0x10:
 	case 0x11:
 	case 0x12:
 	case 0x13:
-		return { 92, 8, 24 };			// video memory, 32 bit; TA inputs
+		return { 92, 1, 8 };			// TA inputs
 	default:
 		return { 17, 11, 12 };
 	}
@@ -75,6 +76,13 @@ void Sh4Bus::reset()
 
 // The first clock from t on that the bus is free, after any refresh due by then. A refresh closes all rows and has main memory for a while.
 u64 Sh4Bus::freeFrom(u64 t, bool ram)
+{
+	if (codeWord != ~0u)
+		readAhead(t);
+	return freeNow(t, ram);
+}
+
+u64 Sh4Bus::freeNow(u64 t, bool ram)
 {
 	const u64 latest = std::max(t, busy);
 	if (refresh <= latest)
@@ -285,6 +293,7 @@ void Sh4Bus::queueFlush(int queue, u32 addr)
 void Sh4Bus::onChip(u32 addr, u32 size, bool write)
 {
 	const u64 t = at() - 2;
+	const int before = held;
 	const u32 module = (addr >> 16) & 0xff;
 	if (module >= 0x80 && module < 0xc0)
 	{
@@ -312,34 +321,101 @@ void Sh4Bus::onChip(u32 addr, u32 size, bool write)
 	}
 	else
 		hold(2);
+	chipHeld |= held > before;
 }
 
-// The first instruction issues the clock after its data. The cache answers for no other line until this one is in.
-void Sh4Bus::fetchLine(u32 addr)
+// The cache answers for no other line until this one is in: a fetch that came for one meanwhile starts over the clock after.
+s64 Sh4Bus::fetchLine(u32 addr, bool wanted)
 {
-	const u64 t = now();
-	u64 from = fetchFrom;
+	u64 from = fetchBegan;
 	if (from < fetchEnd + 2)
-		from = fetchEnd + 2;
+		from = fetchEnd + 3;
 	u64 start;
-	const u64 data = readAt(from, addr, 32, start);
+	const s64 data = readAt(from, addr, 32, start);
 	fetchEnd = data + FillRest;
-	if (data > t)
-		ctx->cycle_counter -= (int)(data - t);
+	if (wanted)
+		fetched = data;
+	return data;
 }
 
-// Each 32 bits of code are a read. The next ones are read ahead, behind the instructions; a taken branch reads its target anew.
+s64 Sh4Bus::readCode(u32 addr, s64 from)
+{
+	const bool ram = isRam(addr);
+	from = freeNow(from, ram);
+	busy = ram ? even(from) + ReadTime + (otherRow(addr) ? ReadRow + rowExtra() : 0) : from + device(addr).read;
+	return busy;
+}
+
+// Which of the two words behind the one in use is read next and from when on; -1: there is no room. The first is read two clocks after the one in use came and not before
+// that one's first instruction issued, the second once its last instruction has.
+int Sh4Bus::nextAhead(s64& from) const
+{
+	if (codeAhead[0] == 0)
+	{
+		from = std::max(codeData + 2, codeDue + 1);
+		return 0;
+	}
+	if (codeAhead[1] == 0 && codeSecond)
+	{
+		from = std::max(codeAhead[0] + 2, (s64)issue);
+		return 1;
+	}
+	return -1;
+}
+
+// Before an access takes the bus at t: the reads of code that go first
+void Sh4Bus::readAhead(s64 t)
+{
+	s64 from;
+	for (int i; (i = nextAhead(from)) >= 0; )
+	{
+		if (i == 0 ? from > t : (s64)even(std::max(from, (s64)busy)) >= t)
+			break;
+		codeAhead[i] = readCode(codeWord + 4 * (i + 1), from);
+	}
+}
+
+// Each 32 bits of code are a read, and the words behind the one in use are read ahead. A taken branch throws those away and reads its target, even when that is one of them.
 void Sh4Bus::fetchWord(u32 addr)
 {
-	const u64 t = now();
-	const bool goesOn = fetchFrom == t && t < wordEnd + 64;
-	const u32 word = addr >> 2;
-	if (goesOn && word == fetchedWord)
+	const u32 word = addr & ~3;
+	const bool target = fetchTarget;
+	fetchTarget = false;
+	if (word == codeWord && !target)
+	{
+		codeSecond = (addr & 2) != 0;
 		return;
-	const u64 from = goesOn && word == fetchedWord + 1 ? std::max(wordEnd + 2, t > 32 ? t - 32 : 0) : fetchFrom;
-	fetchedWord = word;
-	u64 start;
-	wordEnd = readAt(from, addr, 4, start);
-	if (wordEnd > t)
-		ctx->cycle_counter -= (int)(wordEnd - t);
+	}
+	const bool running = codeWord != ~0u;
+	s64 data;
+	if (running && !target && word == codeWord + 4)
+	{
+		if (codeAhead[0] != 0)
+		{
+			data = codeAhead[0];
+			codeAhead[0] = codeAhead[1];
+			codeAhead[1] = 0;
+		}
+		else
+			data = readCode(word, std::max(codeData + 2, codeDue + 1));
+	}
+	else
+	{
+		s64 from = fetchBegan;
+		if (running)
+		{
+			s64 next;
+			for (int i; (i = nextAhead(next)) >= 0 && next <= fetchBegan; )
+				codeAhead[i] = readCode(codeWord + 4 * (i + 1), next);
+			if (codeAhead[0] != 0)
+				from = std::max(from, std::max(codeAhead[0], codeAhead[1]) + 2);
+			codeAhead[0] = codeAhead[1] = 0;
+		}
+		data = readCode(word, from);
+	}
+	codeWord = word;
+	codeData = data;
+	codeDue = std::max(fetchDue, data + 1);
+	codeSecond = (addr & 2) != 0;
+	fetched = data;
 }

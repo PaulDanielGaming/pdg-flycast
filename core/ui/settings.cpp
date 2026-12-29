@@ -49,7 +49,16 @@ static void gui_settings_advanced()
 			std::array<const char *, 3> drives{ T("1.8 MB/s"), T("GDEMU"), T("GD-ROM Drive") };
 			OptionComboBox(T("Drive"), config::DriveTiming, drives.data(), drives.size(),
 					T("The drive with console timing. GDEMU is measured on a console. The GD-ROM drive goes by its published speed and access time."));
+			OptionCheckbox(T("Timing Readout"), config::TimingReadout,
+					T("For each picture the time the SH4 worked and the video chip drew, and how many pictures came later than most."));
 		}
+
+		std::array<const char *, 3> discs{ T("Off"), T("Slow"), T("Slow, Stands Still at Times") };
+		OptionComboBox(T("Slow Disc Test"), config::SlowDisc, discs.data(), discs.size(),
+				T("For testing homebrew, from 24 seconds after power on. The disc gives 900 kB/s and each read command takes 300 ms more. In the last choice it also stands still for half a second every few seconds."));
+		std::array<const char *, 3> cards{ T("Off"), T("Busy"), T("No Answer") };
+		OptionComboBox(T("Busy Memory Card Test"), config::BusyCard, cards.data(), cards.size(),
+				T("For testing homebrew. At every fourth write the memory card asks for it again three times, or does not answer three times."));
 
 		OptionSlider(T("SH4 Clock"), config::Sh4Clock, 100, 300,
 				T("Over/Underclock the main SH4 CPU. Default is 200 MHz. Other values may crash, freeze or trigger unexpected nuclear reactions."),

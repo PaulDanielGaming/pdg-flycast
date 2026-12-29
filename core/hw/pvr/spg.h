@@ -12,4 +12,7 @@ void spg_Deserialize(Deserializer& deser);
 void CalculateSync();
 void read_lightgun_position(int x, int y);
 void scheduleRenderDone(TA_context *cntx);
+// With console timing: SH4 clocks from the ISP's end to the end of the render under way
+int renderTimeAfterIsp();
+void spg_UpdateStatus();
 void rescheduleSPG();

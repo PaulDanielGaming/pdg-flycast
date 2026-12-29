@@ -3,6 +3,7 @@
 #include "maple_helper.h"
 #include "maple_if.h"
 #include "hw/pvr/spg.h"
+#include "hw/sh4/strict.h"
 #include "audio/audiostream.h"
 #include "oslib/oslib.h"
 #include "oslib/storage.h"
@@ -347,6 +348,39 @@ u8 vmu_default[] = {
 		0x77,0x19,0x06,0xef,
 };
 
+// The busy memory card test, before a phase of a block is taken: 0, or what the card says instead (0xffffffff: it does not answer).
+// The setting, or VMUBUSY=n,m[,q] in the environment: at every n-th write m times over, q 1: no answer
+static u32 busyCard()
+{
+	struct Test { int every = 0, times = 0, quiet = 0; };
+	static const Test environment = [] {
+		Test t;
+		if (const char *e = getenv("VMUBUSY"))
+			sscanf(e, "%d,%d,%d", &t.every, &t.times, &t.quiet);
+		return t;
+	}();
+	const Test test = environment.every > 0 ? environment : config::BusyCard != 0 ? Test{ 4, 3, config::BusyCard == 2 } : Test{};
+	static int count, left;
+	if (test.every == 0)
+	{
+		count = left = 0;
+		return 0;
+	}
+	if (left > 0)
+	{
+		if (--left == 0)
+			return 0;
+	}
+	else
+	{
+		if (++count % test.every != 0)
+			return 0;
+		left = test.times;
+		INFO_LOG(MAPLE, "Busy memory card test: %d times", left);
+	}
+	return test.quiet ? 0xffffffff : (u32)MDRE_TransmitAgain;
+}
+
 struct maple_sega_vmu: maple_base
 {
 	FILE *file = nullptr;
@@ -615,6 +649,8 @@ struct maple_sega_vmu: maple_base
 						{
 							DEBUG_LOG(MAPLE, "Block read : %d", Block);
 							DEBUG_LOG(MAPLE, "BLOCK READ ERROR");
+							if (strict::on)
+								return MDRE_FileError;
 							Block&=255;
 						}
 						else
@@ -683,12 +719,8 @@ struct maple_sega_vmu: maple_base
 				{
 					case MFID_1_Storage:
 					{
-						{	// VMUBUSY=n,m[,q] in the environment: before every n-th phase is taken the card says "again" m times (q 1: does not answer)
-							static int every = -1, times = 0, count = 0, left = 0, quiet = 0; const u32 no = 0xFFFFFFFF;
-							if (every < 0) { every = 0; const char *e = getenv("VMUBUSY"); if (e != nullptr) sscanf(e, "%d,%d,%d", &every, &times, &quiet); }
-							if (left > 0) { if (--left > 0) return quiet ? no : MDRE_TransmitAgain; }
-							else if (every > 0 && ++count % every == 0) { left = times; printf("VMUBUSY: again %d times\n", times); fflush(stdout); return quiet ? no : MDRE_TransmitAgain; }
-						}
+						if (const u32 busy = busyCard())
+							return busy;
 						u32 bph=r32();
 						u32 Block = (SWAP32(bph))&0xffff;
 						u32 Phase = ((SWAP32(bph))>>16)&0xff;

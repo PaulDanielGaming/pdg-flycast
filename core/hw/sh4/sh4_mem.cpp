@@ -14,7 +14,9 @@
 #include "cfg/option.h"
 
 #include "sh4_cache.h"
+#include "sh4_core.h"
 #include "strict.h"
+#include "readout.h"
 #include "bus.h"
 #include <cstdlib>
 
@@ -187,7 +189,21 @@ void mem_Reset(bool hard)
 {
 	//mem is reset on hard restart (power on), not soft reset
 	if (hard)
+	{
 		mem_b.zero();
+		// Main memory holds something at power-on. What differs from console to console and from start to start; here it is the same each time.
+		if (config::StrictTiming)
+		{
+			u32 x = 0x2545f491;
+			for (u32 i = 0; i < RAM_SIZE; i += 4)
+			{
+				x ^= x << 13;
+				x ^= x >> 17;
+				x ^= x << 5;
+				*(u32 *)&mem_b[i] = x;
+			}
+		}
+	}
 
 	//Reset registers
 	sh4_area0_Reset(hard);
@@ -293,6 +309,15 @@ u8* GetMemPtr(u32 addr, u32 size)
 
 bool strict::on;
 
+void addressError(u32 address, u32 size, bool write)
+{
+	const u32 pc = p_sh4rcb->cntx.pc - 2;
+	WARN_LOG(SH4, "Address error: %s of %u bytes at %08x, pc %08x pr %08x", write ? "write" : "read", size, address, pc, p_sh4rcb->cntx.pr);
+	CCN_TEA = address;
+	CCN_PTEH.VPN = address >> 10;
+	throw SH4ThrownException(pc, write ? Sh4Ex_AddressErrorWrite : Sh4Ex_AddressErrorRead);
+}
+
 void strict::update()
 {
 	const bool wasOn = on;
@@ -302,6 +327,7 @@ void strict::update()
 	bus.on = on && model;
 	if (bus.on && !wasOn)
 		bus.restart();
+	readout.update();
 }
 
 void SetMemoryHandlers()

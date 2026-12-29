@@ -12,6 +12,8 @@ target_sources(${PROJECT_NAME} PRIVATE
         pvr_sb_regs.h
         Renderer_if.cpp
         Renderer_if.h
+        rendertime.cpp
+        rendertime.h
         spg.cpp
         spg.h
         ta_const_df.h

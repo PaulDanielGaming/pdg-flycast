@@ -1,4 +1,5 @@
 #include "spg.h"
+#include "hw/sh4/readout.h"
 #include "hw/holly/holly_intc.h"
 #include "hw/holly/sb.h"
 #include "hw/sh4/sh4_sched.h"
@@ -6,8 +7,12 @@
 #include "serialize.h"
 #include "network/ggpo.h"
 #include "hw/pvr/Renderer_if.h"
+#include "hw/sh4/strict.h"
+#include "rendertime.h"
 #include "stdclass.h"
+#include <algorithm>
 #include <array>
+#include <cmath>
 
 #ifdef TEST_AUTOMATION
 #include "input/gamepad_device.h"
@@ -18,6 +23,7 @@
 static u32 clc_pvr_scanline;
 static u32 pvr_numscanlines = 512;
 static u32 prv_cur_scanline = -1;
+static u64 scanline_start;		// when prv_cur_scanline began, in SH4 clocks from power on
 
 #if !defined(NDEBUG) || defined(DEBUGFAST)
 static u32 vblk_cnt;
@@ -60,6 +66,7 @@ void CalculateSync()
 	Frame_Cycles = pvr_numscanlines * Line_Cycles;
 	prv_cur_scanline = 0;
 	clc_pvr_scanline = 0;
+	scanline_start = sh4_sched_now64();
 
 	sh4_sched_request(vblank_schid, Line_Cycles);
 
@@ -107,11 +114,13 @@ void rescheduleSPG()
 static int spg_line_sched(int tag, int cycles, int jitter, void *arg)
 {
 	clc_pvr_scanline += cycles + jitter;
+	const u64 now = sh4_sched_now64();
 
 	while (clc_pvr_scanline >= Line_Cycles)
 	{
 		prv_cur_scanline = (prv_cur_scanline + 1) % pvr_numscanlines;
 		clc_pvr_scanline -= Line_Cycles;
+		scanline_start = now - clc_pvr_scanline;
 		
 		if (SPG_VBLANK_INT.vblank_in_interrupt_line_number == prv_cur_scanline)
 		{
@@ -130,7 +139,10 @@ static int spg_line_sched(int tag, int cycles, int jitter, void *arg)
 		}
 
 		if (SPG_VBLANK.vstart == prv_cur_scanline)
+		{
 			SPG_STATUS.vsync = 1;
+			readout.verticalBlank();
+		}
 
 		if (SPG_VBLANK.vbend == prv_cur_scanline)
 			SPG_STATUS.vsync = 0;
@@ -290,10 +302,52 @@ void spg_Reset(bool hard)
 	lightgun_hpos = 0;
 }
 
+// The time of the last render with console timing, in SH4 clocks from its start: the ISP's and the whole
+static rendertime::Done lastRender;
+
+// Where the beam is a number of clocks from now, by SPG_STATUS's count
+static u32 scanlineIn(double clocks)
+{
+	const double lines = prv_cur_scanline + (clocks + (double)(sh4_sched_now64() - scanline_start)) / Line_Cycles;
+	return (u32)std::fmod(lines, (double)pvr_numscanlines);
+}
+
+// The lines between two interrupts are not scheduled: SPG_STATUS is brought up to date when it is read
+void spg_UpdateStatus()
+{
+	SPG_STATUS.scanline = scanlineIn(0);
+}
+
+static void countRender()
+{
+	// The display reads a line of the framebuffer on each line of the picture
+	const bool second = SPG_CONTROL.interlace && SPG_STATUS.fieldnum == 0;
+	const int first = second ? VO_STARTY.VStart_field2 : VO_STARTY.VStart_field1;
+	const int lines = (FB_R_SIZE.fb_y_size + 1) << FB_R_CTRL.fb_line_double;
+	auto reading = [=](double t) {
+		const int line = scanlineIn(t) >> (SPG_CONTROL.interlace ? 1 : 0);
+		return FB_R_CTRL.fb_enable && line >= first && line < first + lines;
+	};
+	const double vgaLine = (double)SH4_MAIN_CLOCK * 858 / PIXEL_CLOCK;
+	lastRender = rendertime::count(reading, vgaLine / (Line_Cycles * (SPG_CONTROL.interlace ? 2 : 1)));
+}
+
+int renderTimeAfterIsp()
+{
+	return lastRender.all - lastRender.isp;
+}
+
 void scheduleRenderDone(TA_context *cntx)
 {
 	int cycles = 4096;
-	if (cntx != nullptr)
+	if (strict::on && !settings.platform.isNaomi2())
+	{
+		countRender();
+		cycles = lastRender.isp;
+		if (readout.on && !(FB_W_SOF1 & 0x1000000))
+			readout.picture(sh4_sched_now64(), lastRender.all);
+	}
+	else if (cntx != nullptr)
 	{
 		if (settings.platform.isNaomi2()) {
 			cycles = 1500000;
@@ -332,4 +386,5 @@ void spg_Deserialize(Deserializer& deser)
 	deser >> Frame_Cycles;
 	deser >> lightgun_line;
 	deser >> lightgun_hpos;
+	scanline_start = sh4_sched_now64() - clc_pvr_scanline;
 }

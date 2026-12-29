@@ -16,7 +16,6 @@ public:
 	enum Miss { Load, Store, Prefetch };
 
 	bool on = false;		// console timing with this model
-	u64 fetchFrom = 0;		// the clock the fetch now made began in
 
 	void init(Sh4Context *ctx) { this->ctx = ctx; }
 	// The clock has been set back or forward (a reset, a loaded state): start again at the next instruction
@@ -51,9 +50,26 @@ public:
 	void queueStore(int queue) { holdUntil(queueDone[queue] + 2); }
 	void queueFlush(int queue, u32 addr);
 	void onChip(u32 addr, u32 size, bool write);
-	// The instruction cache reads a line, or code is read without it
-	void fetchLine(u32 addr);
+	// The access an instruction makes next is put back
+	void delay(int clocks) { hold(clocks); }
+	// An access to one of the SH4's own registers has held the program
+	bool takeChipHeld() { bool h = chipHeld; chipHeld = false; return h; }
+
+	// The next fetch: the clock it begins in, the one its instruction could issue in, and if it is for the target of a branch
+	void setFetch(s64 began, s64 due, bool target) { fetchBegan = began; fetchDue = due; fetchTarget = target; }
+	// The instruction cache reads a line. wanted: false for one the fetch only ran on into behind a branch. Returns the clock its first words come in
+	s64 fetchLine(u32 addr, bool wanted = true);
+	// Code is read without the cache
 	void fetchWord(u32 addr);
+	// Code comes from the cache: nothing is read ahead
+	void fetchCached() { codeWord = ~0u; codeAhead[0] = codeAhead[1] = 0; }
+	// When the code last fetched came, if it was not in the cache
+	bool takeFetched(s64& data, bool& uncached) {
+		data = fetched;
+		uncached = codeWord != ~0u;
+		fetched = 0;
+		return data != 0;
+	}
 
 	// A DMA has the bus from first to second in each window. turn: clocks until it is back after an access between two windows, -1: its windows stay where they are
 	void dmaBegin(std::deque<std::pair<u64, u64>>&& windows, int turn);
@@ -72,6 +88,10 @@ private:
 	u64 dmaWait(u64 t);
 	bool otherRow(u32 addr);
 	u64 readAt(u64 t, u32 addr, u32 size, u64& start);
+	s64 readCode(u32 addr, s64 from);
+	int nextAhead(s64& from) const;
+	void readAhead(s64 t);
+	u64 freeNow(u64 t, bool ram);
 	void waitHit(u32 addr, bool store);
 
 	Sh4Context *ctx = nullptr;
@@ -92,8 +112,15 @@ private:
 	u64 queueDone[2] = {};
 	u64 posted = 0;
 	u64 fetchEnd = 0;			// the instruction cache has its last line in
-	u32 fetchedWord = ~0u;
-	u64 wordEnd = 0;
+	s64 fetchBegan = 0, fetchDue = 0;
+	bool fetchTarget = false;
+	s64 fetched = 0;
+	// Code without the cache: the word in use, when it came, when its first instruction could issue, and when the two behind it came (0: not read)
+	u32 codeWord = ~0u;
+	s64 codeData = 0, codeDue = 0;
+	bool codeSecond = false;	// the word's second instruction has been fetched
+	s64 codeAhead[2] = {};
+	bool chipHeld = false;
 	std::deque<std::pair<u64, u64>> dma;
 	int dmaTurn = -1;
 	bool dmaUsed = false;

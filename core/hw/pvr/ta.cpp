@@ -2,6 +2,8 @@
 #include "ta_ctx.h"
 #include "hw/holly/holly_intc.h"
 #include "pvr_mem.h"
+#include "rendertime.h"
+#include "hw/sh4/strict.h"
 
 /*
 	Threaded TA Implementation
@@ -512,6 +514,8 @@ void ta_vtx_ListInit(bool continuation)
 	SetCurrentTARC(TA_OL_BASE);
 	ta_tad.ClearPartial();
 	markObjectListBlocks(taRenderPass);
+	if (strict::on)
+		rendertime::listInit(continuation);
 
 	ta_cur_state = TAS_NS;
 	ta_fsm_cl = 7;
@@ -545,6 +549,8 @@ static void DYNACALL ta_thd_data32_i(const simd256_t *data)
 	
 	// Copy the TA data
 	*dst = *data;
+	if (strict::on)
+		rendertime::data((const u32 *)data);
 
 	ta_tad.thd_data += 32;
 

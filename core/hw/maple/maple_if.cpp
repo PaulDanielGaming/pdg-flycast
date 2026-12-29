@@ -101,7 +101,15 @@ static void maple_SB_MDEN_Write(u32 addr, u32 data)
 	SB_MDEN = data & 1;
 
 	if ((data & 1) == 0 && SB_MDST)
+	{
 		INFO_LOG(MAPLE, "Maple DMA abort ?");
+		if (strict::on && !sh4_sched_is_scheduled(maple_schid))
+		{
+			// A transfer that waited without a time-out
+			SB_MDST = 0;
+			mapleDmaOut.clear();
+		}
+	}
 }
 
 // The address checks a console makes, with console timing only
@@ -136,6 +144,74 @@ static u32 getPort(u32 addr)
 	return 5;
 }
 
+// The pace of the bus and of its devices, with console timing only. In SH4 clocks, measured on a console with a controller and a VMU
+// (accucast, hil/tests/maple_time, MIT licence, https://github.com/beigeceleron/accucast).
+namespace mapletime
+{
+constexpr u32 Start = 270;
+
+static u32 send(u32 words)
+{
+	switch ((SB_MSYS >> 8) & 3)
+	{
+	case 0: return 1780 + 3074 * words;		// 2 Mb/s
+	case 1: return 3370 + 6166 * words;		// 1 Mb/s
+	case 2: return 890 + 1537 * words;
+	default: return 445 + 768 * words;
+	}
+}
+
+// From the end of the frame to the end of the answer. starts: the shortest time-out that does not lose the answer
+static u32 answer(bool vmu, const u32 *frame, const u32 *reply, u32 words, u32& starts)
+{
+	const u32 command = frame[0] & 0xff;
+	const u32 code = reply[0] & 0xff;
+	if (!vmu)
+	{
+		u32 first;
+		switch (code)
+		{
+		case MDRS_DeviceStatus: first = 2620; break;
+		case MDRS_DeviceStatusAll: first = 3220; break;
+		case MDRS_DataTransfer: first = 4100; break;
+		case (u8)MDRE_TransmitAgain: first = command == MDCF_GetCondition ? 7450 : 6840; break;
+		default: first = 8060; break;
+		}
+		starts = 11600;
+		return first + 6645 * words + 1500;
+	}
+	const u32 function = ((frame[0] >> 24) & 0xff) != 0 ? frame[1] : 0;
+	u32 total;
+	switch (code)
+	{
+	case MDRS_DeviceStatus:
+		starts = 10480 + 11227;
+		return 10480 + 11227 * words + 5650;
+	case MDRS_DeviceStatusAll:
+		starts = 10930 + 11226;
+		return 10930 + 11226 * words + 14850;
+	case MDRS_DataTransfer:
+		if (function == MFID_1_Storage && command == MDCF_BlockRead) {
+			starts = 60350 + 8803;
+			return 60350 + 8803 * words - 16230;
+		}
+		if (function == MFID_1_Storage && command == MDCF_GetMediaInfo) {
+			starts = 47690 + 8803;
+			return 47690 + 8803 * words + 1120;
+		}
+		total = command == MDCF_GetMediaInfo ? 53920 : command == MDCF_BlockRead ? 47990 : 41170;
+		break;
+	case MDRS_DeviceReply: total = 170330; break;
+	case (u8)MDRE_FileError: total = 52600; break;
+	case (u8)MDRE_UnknownFunction: total = command == MDCF_GetCondition ? 34380 : 31960; break;
+	case (u8)MDRE_TransmitAgain: total = command == MDCF_GetCondition ? 27090 : 25180; break;
+	default: total = 26330; break;
+	}
+	starts = total - 8803 * std::min(words - 1, 2u);
+	return total;
+}
+}
+
 static void maple_DoDma()
 {
 	verify(SB_MDEN & 1);
@@ -167,6 +243,9 @@ static void maple_DoDma()
 	const bool swap_msb = (SB_MMSEL == 0);
 	u32 xferOut = 0;
 	u32 xferIn = 0;
+	u32 paced = mapletime::Start;	// with console timing: the clocks so far
+	const u32 timeout = SB_MSYS >> 16;
+	bool hangs = false;
 	bool last = false;
 	while (!last)
 	{
@@ -243,16 +322,40 @@ static void maple_DoDma()
 					mapleDmaOut.clear();
 					return;
 				}
+				std::vector<u32> reply(outbuf, outbuf + outlen / 4);
+				if (strict::on)
+				{
+					paced += mapletime::send(plen);
+					const auto type = pDevice->get_device_type();
+					u32 starts = 0;
+					const u32 answer = reply.empty() ? 0 : mapletime::answer(type == MDT_SegaVMU, p_data, reply.data(), (u32)reply.size(), starts);
+					if (timeout == 0xffff)
+						hangs = true;
+					else if (reply.empty() || timeout * 4 < starts) {
+						paced += timeout * 4;
+						reply.assign(8, 0xFFFFFFFF);
+					}
+					else {
+						paced += answer;
+						// Always whole groups of 32 bytes, the last made up with the header
+						reply.resize((reply.size() + 7) / 8 * 8, reply[0]);
+					}
+				}
 				if (swap_msb)
-					for (u32 i = 0; i < outlen / 4; i++)
-						outbuf[i] = SWAP32(outbuf[i]);
-				mapleDmaOut.emplace_back(header_2, std::vector<u32>(outbuf, outbuf + outlen / 4));
+					for (u32& word : reply)
+						word = SWAP32(word);
+				mapleDmaOut.emplace_back(header_2, std::move(reply));
 			}
 			else
 			{
 				if (port != 5 && command != 1)
 					INFO_LOG(MAPLE, "MAPLE: Unknown device bus %d port %d cmd %d reci %d", bus, port, command, reci);
-				mapleDmaOut.emplace_back(header_2, std::vector<u32>(1, 0xFFFFFFFF));
+				if (strict::on) {
+					// Nothing answers: the time-out, then 32 bytes of ff
+					paced += mapletime::send(plen) + timeout * 4;
+					hangs |= timeout == 0xffff;
+				}
+				mapleDmaOut.emplace_back(header_2, std::vector<u32>(strict::on ? 8 : 1, 0xFFFFFFFF));
 			}
 
 			//goto next command
@@ -301,8 +404,12 @@ static void maple_DoDma()
 		u32 cycles = sh4CyclesForXfer(xferIn, 2'000'000 / 8);
 		// 740 Kb/s from devices
 		cycles += sh4CyclesForXfer(xferOut, 740'000 / 8);
+		if (strict::on)
+			cycles = paced;
 		cycles = std::min<u32>(cycles, SH4_MAIN_CLOCK);
-		sh4_sched_request(maple_schid, cycles);
+		// A time-out of 0xffff never ends the transfer on a console
+		if (!hangs)
+			sh4_sched_request(maple_schid, cycles);
 	}
 }
 

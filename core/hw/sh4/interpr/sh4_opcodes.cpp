@@ -788,9 +788,12 @@ bool g_movca;
 sh4op(i0000_nnnn_1100_0011)
 {
 	u32 n = GetN(op);
-	g_movca = strict::on;
+	struct Allocate {
+		Allocate() { g_movca = strict::on; }
+		// (also when the write raises an exception)
+		~Allocate() { g_movca = false; }
+	} allocate;
 	WriteMemU32(ctx->r[n], ctx->r[0]);
-	g_movca = false;
 }
 
 //clrmac

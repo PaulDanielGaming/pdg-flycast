@@ -351,6 +351,9 @@ using OptionString = Option<std::string>;
 
 extern Option<bool> DynarecEnabled;
 extern Option<bool> StrictTiming;	// console timing, see hw/sh4/strict.h
+extern Option<bool> TimingReadout;	// with console timing, its figures on the screen (hw/sh4/readout.h)
+extern Option<int> SlowDisc;		// test, 1: 900 kB/s and 300 ms more for each read command, 2: and the disc stands still now and then
+extern Option<int> BusyCard;		// test, every 4th write to a memory card, three times over: 1 the card asks for it again, 2 it does not answer
 extern Option<int> DriveTiming;		// with console timing, 0: 1.8 MB/s, 1: GDEMU, 2: GD-ROM drive (hw/gdrom/drivetime.h)
 #ifndef LIBRETRO
 extern Option<int> Sh4Clock;

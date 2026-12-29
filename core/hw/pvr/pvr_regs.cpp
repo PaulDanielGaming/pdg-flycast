@@ -3,6 +3,7 @@
 #include "Renderer_if.h"
 #include "ta.h"
 #include "spg.h"
+#include "hw/sh4/strict.h"
 #include <map>
 
 bool pal_needs_update=true;
@@ -111,6 +112,8 @@ u32 pvr_ReadReg(u32 addr)
 		DEBUG_LOG(PVR, "read %s.%c == %x", regName(addr),
 				((addr >> 26) & 7) == 2 ? 'b' : (addr & 0x2000000) ? '1' : '0',
 						PvrReg(addr, u32));
+	else if (strict::on)
+		spg_UpdateStatus();
 	return PvrReg(addr,u32);
 }
 

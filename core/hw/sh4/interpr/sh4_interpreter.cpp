@@ -21,30 +21,72 @@ Sh4OCache ocache;
 Sh4Interpreter *Sh4Interpreter::Instance;
 
 #include "pipeline.h"
+#include "../readout.h"
 
 static Pipeline pipeline;
+
+// With console timing: the instructions that raise "illegal instruction in a delay slot", taken from a console's answer to every opcode (accucast, hil/hw/exc_suite).
+// Branches, TRAPA, what reads beside the program counter, and loads of SR
+static bool illegalInSlot(u16 op)
+{
+	const int low = op & 0xff, next = (op >> 8) & 15;
+	switch (op >> 12)
+	{
+	case 0: return low == 0x0b || low == 0x2b || (low < 0x80 && (low & 15) == 3);
+	case 4: return low == 0x0b || low == 0x2b || low == 0x0e || low == 0x07;
+	case 8: return next == 9 || next == 11 || next == 13 || next == 15;
+	case 9: case 10: case 11: case 13: return true;
+	case 12: return next == 3 || next == 7;
+	default: return false;
+	}
+}
+
+// Up to this clock
+void Sh4Interpreter::pass(u64 clock)
+{
+	const u64 now = bus.now();
+	if (clock > now)
+		sh4cycles.addCycles((int)(clock - now));
+}
 
 template<bool Strict>
 void Sh4Interpreter::execute(u16 op)
 {
 	if constexpr (Strict)
 	{
-		const u64 now = bus.now();
-		if (pipeline.on)
-			sh4cycles.addCycles((int)(pipeline.issue(op, ctx->pc - 2, now, ctx->sr.T != 0, ctx->fpscr.PR == 1) - now));
-		if (ctx->sr.FD == 1 && OpDesc[op]->IsFloatingPoint())
-			throw SH4ThrownException(ctx->pc - 2, Sh4Ex_FpuDisabled);
-		bus.begin();
-		const void *me = pipeline.instruction();
-		const u64 issued = bus.now();
-		OpPtr[op](ctx, op);
-		if (!pipeline.on)
-			sh4cycles.executeCycles(op);
-		else if (pipeline.instruction() == me)
+		const u32 pc = ctx->pc - 2;
+		if (pc == slotAt && illegalInSlot(op))
 		{
-			// (a branch has carried out its delay slot in there, with the time that took)
-			const u64 done = bus.now();
-			sh4cycles.addCycles((int)(pipeline.finish(issued, (int)(done - issued)) - done));
+			// the slot of a BT/S or BF/S that was not taken
+			slotAt = ~0u;
+			throw SH4ThrownException(pc - 2, Sh4Ex_SlotIllegalInstr);
+		}
+		slotAt = (op & 0xfd00) == 0x8d00 ? pc + 2 : ~0u;
+		pass(pipeline.issue(op, pc, ctx->sr.T != 0, ctx->fpscr.full, ctx->sr.BL != 0));
+		if (ctx->sr.FD == 1 && OpDesc[op]->IsFloatingPoint())
+			throw SH4ThrownException(pc, Sh4Ex_FpuDisabled);
+		if (const u32 line = pipeline.ahead())
+		{
+			s64 data;
+			if (icache.readAhead(line, data))
+				pipeline.aheadFilled(data);
+		}
+		bus.begin();
+		if (const int clocks = pipeline.accessWait())
+			bus.delay(clocks);
+		const bool skips = pipeline.skips();
+		OpPtr[op](ctx, op);
+		if ((op & 0xff00) == 0xc300)
+			// TRAPA has entered its handler
+			pass(pipeline.exception(true));
+		else if (skips)
+			pass(pipeline.drop(IReadMem16(pc + 2), pc + 2));
+		else
+		{
+			pipeline.finish();
+			if (op == 0x001b && ctx->pc != pc)
+				// SLEEP, ended by an interrupt
+				pass(pipeline.interrupt(true));
 		}
 		return;
 	}
@@ -71,8 +113,12 @@ u16 Sh4Interpreter::ReadNexOp()
 {
 	u32 addr = ctx->pc;
 	if (!mmu_enabled() && (addr & 1))
+	{
 		// address error
+		if (strict::on)
+			CCN_TEA = addr;
 		throw SH4ThrownException(addr, Sh4Ex_AddressErrorRead);
+	}
 
 	ctx->pc = addr + 2;
 
@@ -111,10 +157,18 @@ void Sh4Interpreter::runLoop()
 					if constexpr (Strict)
 					{
 						const u32 pc0 = ctx->pc; const int c0 = ctx->cycle_counter;
-						bus.fetchFrom = pipeline.toTarget() ? pipeline.branchClock() : bus.now();
+						const u64 before = bus.now();
+						pipeline.fetch(pc0, icache.holds(pc0));
 						u32 op = ReadNexOp();
 						const int c1 = ctx->cycle_counter; const u32 r0 = g_prof_dread, w0 = g_prof_dwb;
 						execute<Strict>(op);
+						if (readout.on)
+						{
+							if (op == 0x001b)
+								readout.waited(bus.now() - before);
+							else if (ctx->pc < pc0 && pc0 - ctx->pc <= 64)
+								readout.loop(pc0, bus.now(), ctx->r, ctx->sr.T != 0);
+						}
 						profile(pc0, c0 - c1, c1 - ctx->cycle_counter, g_prof_dread - r0, g_prof_dwb - w0);
 					}
 					else
@@ -124,13 +178,13 @@ void Sh4Interpreter::runLoop()
 					}
 				} while (ctx->cycle_counter > 0);
 				ctx->cycle_counter += SH4_TIMESLICE;
-				UpdateSystem_INTC();
+				if (UpdateSystem_INTC() && Strict)
+					pass(pipeline.interrupt(false));
 			} catch (const SH4ThrownException& ex) {
 				Do_Exception(ex.epc, ex.expEvn);
 				// an exception requires the instruction pipeline to drain, so approx 5 cycles
 				if constexpr (Strict)
-					// measured on a console (accucast), the return included
-					sh4cycles.addCycles(ex.expEvn == Sh4Ex_AddressErrorRead || ex.expEvn == Sh4Ex_AddressErrorWrite ? 13 : 9);
+					pass(pipeline.exception(ex.expEvn == Sh4Ex_AddressErrorRead || ex.expEvn == Sh4Ex_AddressErrorWrite));
 				else
 					sh4cycles.addCycles(5 * sh4cycles.ratio());
 			}
@@ -144,8 +198,6 @@ void Sh4Interpreter::Run()
 	Instance = this;
 	ctx->restoreHostRoundingMode();
 	setRatio();
-	static const bool pipe = getenv("PIPE") == nullptr || atoi(getenv("PIPE")) != 0;
-	pipeline.on = pipe;
 
 	if (strict::on)
 		runLoop<true>();
@@ -174,12 +226,17 @@ void Sh4Interpreter::Step()
 
 	ctx->restoreHostRoundingMode();
 	try {
+		if (strict::on)
+			pipeline.fetch(ctx->pc, icache.holds(ctx->pc));
 		u32 op = ReadNexOp();
 		ExecuteOpcode(op);
 	} catch (const SH4ThrownException& ex) {
 		Do_Exception(ex.epc, ex.expEvn);
-		// an exception requires the instruction pipeline to drain, so approx 5 cycles
-		sh4cycles.addCycles(5 * sh4cycles.ratio());
+		if (strict::on)
+			pass(pipeline.exception(ex.expEvn == Sh4Ex_AddressErrorRead || ex.expEvn == Sh4Ex_AddressErrorWrite));
+		else
+			// an exception requires the instruction pipeline to drain, so approx 5 cycles
+			sh4cycles.addCycles(5 * sh4cycles.ratio());
 	} catch (const debugger::Stop&) {
 	}
 	Instance = nullptr;
@@ -233,8 +290,15 @@ bool Sh4Interpreter::IsCpuRunning()
 void Sh4Interpreter::ExecuteDelayslot()
 {
 	try {
-		bus.fetchFrom = bus.now();
+		if (strict::on)
+			pipeline.fetch(ctx->pc, icache.holds(ctx->pc));
 		u32 op = ReadNexOp();
+		if (strict::on)
+		{
+			slotAt = ~0u;
+			if (illegalInSlot(op))
+				throw SH4ThrownException(ctx->pc - 2, Sh4Ex_IllegalInstr);
+		}
 
 		ExecuteOpcode(op);
 	} catch (SH4ThrownException& ex) {
@@ -254,7 +318,8 @@ void Sh4Interpreter::ExecuteDelayslot_RTE()
 		// the MD bit is accessed after modification.
 		// The other bits—S, T, M, Q, FD, BL, and RB—after modification are used for delay slot
 		// instruction execution. The STC and STC.L SR instructions access all SR bits after modification.
-		bus.fetchFrom = bus.now();
+		if (strict::on)
+			pipeline.fetch(ctx->pc, icache.holds(ctx->pc));
 		u32 op = ReadNexOp();
 		// Now restore all SR bits
 		ctx->sr.setFull(ctx->ssr);

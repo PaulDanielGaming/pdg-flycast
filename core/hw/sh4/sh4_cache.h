@@ -67,6 +67,10 @@ public:
 		sh4cycles.init(ctx);
 	}
 
+	static u32 lineIndex(u32 address) {
+		return CCN_CCR.IIX ? ((address >> 5) & 0x7f) | ((address >> (25 - 7)) & 0x80) : (address >> 5) & 0xff;
+	}
+
 	u16 ReadMem(u32 address)
 	{
 		bool cacheOn = false;
@@ -82,10 +86,7 @@ public:
 			return addrspace::readt<u16>(physAddr);
 		}
 
-		const u32 index = CCN_CCR.IIX ?
-				((address >> 5) & 0x7f) | ((address >> (25 - 7)) & 0x80)
-				: (address >> 5) & 0xff;
-		cache_line& line = lines[index];
+		cache_line& line = lines[lineIndex(address)];
 		const u32 tag = (physAddr >> 10) & 0x7ffff;
 		if (!line.valid || tag != line.address)
 		{
@@ -103,12 +104,46 @@ public:
 					*p++ = addrspace::read32(line_addr + i);
 			}
 			if (bus.on)
+			{
 				bus.fetchLine(physAddr);
+				bus.fetchCached();
+			}
 			else
 				sh4cycles.addReadAccessCycles(physAddr, 32);
 		}
 
+		else if (bus.on)
+			bus.fetchCached();
+
 		return *(u16*)&line.data[physAddr & 0x1f];
+	}
+
+	// The instruction at address is in the cache
+	bool holds(u32 address) const
+	{
+		if (!CCN_CCR.ICE || mmu_enabled() || (address >> 29) == 5 || (address >> 29) == 7)
+			return true;
+		const cache_line& line = lines[lineIndex(address)];
+		return line.valid && line.address == ((address >> 10) & 0x7ffff);
+	}
+
+	// The fetch has run on into this line, behind a branch: it is read for nothing. False: it is there already, or not in main memory
+	bool readAhead(u32 address, s64& data)
+	{
+		if (!CCN_CCR.ICE || mmu_enabled() || (address >> 29) == 5 || (address >> 29) == 7 || (address & 0x1c000000) != 0x0c000000)
+			return false;
+		if (holds(address))
+			return false;
+		const u32 physAddr = address & 0x1fffffe0;
+		const u8 *memPtr = GetMemPtr(physAddr, sizeof(cache_line::data));
+		if (memPtr == nullptr)
+			return false;
+		cache_line& line = lines[lineIndex(address)];
+		line.valid = true;
+		line.address = (physAddr >> 10) & 0x7ffff;
+		memcpy(line.data, memPtr, sizeof(line.data));
+		data = bus.fetchLine(physAddr, false);
+		return true;
 	}
 
 	void Invalidate()
@@ -399,7 +434,7 @@ public:
 		const bool out = write_back && line.dirty;
 		if (bus.on)
 		{
-			bus.cacheOp(physAddr, true, 0);
+			bus.cacheOp(physAddr, true, write_back ? 0 : 1);
 			if (out)
 				bus.writeBack(victim(index, line), 0);
 			else if (write_back)
@@ -418,9 +453,16 @@ public:
 		bool cached;
 		bool copyBack;
 		MmuError err = translateAddress<u8, MMU_TT_DREAD>(address, physAddr, cached, copyBack);
-		if (err != MmuError::NONE || !cached)
+		if (err != MmuError::NONE)
 			// ignore address translation errors
 			return;
+		if (!cached)
+		{
+			// a read like any other
+			if (bus.on && (address >> 29) != 7)
+				bus.read(physAddr, 4);
+			return;
+		}
 
 		if (g_trc) trc_(physAddr, 2);
 		const u32 index = lineIndex(address);
@@ -710,26 +752,20 @@ private:
 
 extern Sh4OCache ocache;
 
-// a console stops with an address error where a word is read or written at an address that is not a multiple of its size
-static inline void alignCheck(u32 address, u32 size, const char *what)
-{
-	static u32 seen[64], n;
-	const u32 pc = p_sh4rcb->cntx.pc;
-	for (u32 i = 0; i < n; i++) if (seen[i] == pc) return;
-	if (n < 64) seen[n++] = pc;
-	printf("ALIGN %s of %u bytes at %08X, pc %08X pr %08X\n", what, size, address, pc, p_sh4rcb->cntx.pr); fflush(stdout);
-}
+// A word read or written at an address that is not a multiple of its size is an address error: a console leaves the program for its exception handler.
+[[noreturn]] void addressError(u32 address, u32 size, bool write);
+
 template<class T>
 T ReadCachedMem(u32 address)
 {
-	if (address & (sizeof(T) - 1)) alignCheck(address, sizeof(T), "read");
+	if (address & (sizeof(T) - 1)) addressError(address, sizeof(T), false);
 	return ocache.ReadMem<T>(address);
 }
 
 template<class T>
 void WriteCachedMem(u32 address, T data)
 {
-	if (address & (sizeof(T) - 1)) alignCheck(address, sizeof(T), "write");
+	if (address & (sizeof(T) - 1)) addressError(address, sizeof(T), true);
 	ocache.WriteMem<T>(address, data);
 }
 

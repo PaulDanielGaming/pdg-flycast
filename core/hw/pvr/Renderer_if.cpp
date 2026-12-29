@@ -1,4 +1,5 @@
 #include "Renderer_if.h"
+#include "rendertime.h"
 #include "spg.h"
 #include "rend/texconv.h"
 #include "rend/transform_matrix.h"
@@ -9,6 +10,7 @@
 #include "hw/sh4/sh4_if.h"
 #include "hw/sh4/sh4_core.h"
 #include "hw/sh4/sh4_sched.h"
+#include "hw/sh4/strict.h"
 #include "profiler/fc_profiler.h"
 #include "network/ggpo.h"
 
@@ -35,6 +37,7 @@ u32 fb_watch_addr_end;
 bool fb_dirty;
 
 static bool pend_rend;
+static bool ispDone;		// with console timing: the ISP has finished the render, the TSP has not
 static bool rendererEnabled = true;
 
 static bool presented;
@@ -508,6 +511,7 @@ void rend_term_renderer()
 
 void rend_reset()
 {
+	rendertime::reset();
 	FinishRender(DequeueRender());
 	render_called = false;
 	pend_rend = false;
@@ -549,6 +553,7 @@ void rend_start_render()
 	else
 		INFO_LOG(PVR, "rend_start_render: No context not found");
 
+	ispDone = false;
 	scheduleRenderDone(ctx);
 
 	if (ctx == nullptr)
@@ -608,6 +613,20 @@ int rend_end_render(int tag, int cycles, int jitter, void *arg)
 		asic_RaiseInterruptBothCLX(holly_RENDER_DONE);
 		asic_RaiseInterruptBothCLX(holly_RENDER_DONE_isp);
 		asic_RaiseInterruptBothCLX(holly_RENDER_DONE_vd);
+	}
+	else if (strict::on)
+	{
+		if (!ispDone)
+		{
+			asic_RaiseInterrupt(holly_RENDER_DONE_isp);
+			ispDone = true;
+			const int left = renderTimeAfterIsp() - jitter;
+			if (left > 0)
+				return left;
+		}
+		ispDone = false;
+		asic_RaiseInterrupt(holly_RENDER_DONE);
+		asic_RaiseInterrupt(holly_RENDER_DONE_vd);
 	}
 	else
 	{
@@ -724,6 +743,7 @@ void rend_deserialize(Deserializer& deser)
 		deser >> fb_watch_addr_end;
 	}
 	pend_rend = false;
+	rendertime::reset();
 	fbAddrHistory[0] = 1;
 	fbAddrHistory[1] = 1;
 }

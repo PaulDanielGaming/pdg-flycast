@@ -1308,20 +1308,61 @@ void WriteMem_gdrom(u32 Addr, u32 data, u32 sz)
 	}
 }
 
-// test disc, from 24 s after power on: GDSLOW kB/s, GDSEEK ms for a new read command, GDSTALL "every ms,length ms": the disc stands still
-static bool testOn() { static bool on = getenv("GDSLOW") != nullptr; return on && sh4_sched_now64() > (u64)200000 * 24000; }
-static int testDelay(int ticks)
+// The slow disc test, from 24 s after power on, when the program has been loaded: the setting, or by the environment GDSLOW kB/s, GDSEEK ms more for each read command,
+// GDSTALL "every ms,length ms" the disc stands still
+struct SlowDisc
 {
-	static int rate = atoi(getenv("GDSLOW")), seek = getenv("GDSEEK") ? atoi(getenv("GDSEEK")) : 0, every = 0, len = 0, init = 0; static u64 at = 0; static u32 rs = 12345;
-	if (!init) { init = 1; if (getenv("GDSTALL")) sscanf(getenv("GDSTALL"), "%d,%d", &every, &len); at = (u64)200000 * 45000; }
-	ticks = std::max(ticks, (int)sh4CyclesForXfer(10240, rate * 1000));
-	if (t_first) { t_first = false; ticks += seek * 200000; }
-	if (every && sh4_sched_now64() >= at) {
-		rs = rs * 1103515245u + 12345u; at = sh4_sched_now64() + (u64)200000 * (len + every / 2 + (rs >> 16) % every);
-		ticks += len * 200000; printf("GDSTALL %d ms at %llu ms\n", len, (unsigned long long)(sh4_sched_now64() / 200000)); fflush(stdout);
+	int rate = 0, seek = 0, every = 0, length = 0;
+
+	static const SlowDisc& now()
+	{
+		static const SlowDisc environment = [] {
+			SlowDisc d;
+			if (getenv("GDSLOW") != nullptr)
+			{
+				d.rate = atoi(getenv("GDSLOW"));
+				d.seek = getenv("GDSEEK") != nullptr ? atoi(getenv("GDSEEK")) : 0;
+				if (getenv("GDSTALL") != nullptr)
+					sscanf(getenv("GDSTALL"), "%d,%d", &d.every, &d.length);
+			}
+			return d;
+		}();
+		static const SlowDisc off, slow{ 900, 300 }, stalls{ 900, 300, 4000, 500 };
+		if (environment.rate > 0)
+			return environment;
+		return config::SlowDisc == 1 ? slow : config::SlowDisc == 2 ? stalls : off;
 	}
-	return ticks;
-}
+	bool on() const { return rate > 0 && sh4_sched_now64() >= 200000ull * 24000; }
+
+	int ticks() const
+	{
+		static u64 next;
+		static u32 random = 12345;
+		int ticks = (int)sh4CyclesForXfer(10240, rate * 1000);
+		if (t_first)
+		{
+			t_first = false;
+			ticks += seek * 200000;
+		}
+		const u64 clock = sh4_sched_now64();
+		if (every > 0)
+		{
+			const u64 longest = 200000ull * (length + 2 * every);
+			if (next == 0 || next > clock + longest)
+				// the first, or the clock has been set back
+				next = clock + 200000ull * every;
+			else if (clock >= next)
+			{
+				random = random * 1103515245u + 12345u;
+				next = clock + 200000ull * (length + every / 2 + (random >> 16) % every);
+				ticks += length * 200000;
+				INFO_LOG(GDROM, "Slow disc test: stands still for %d ms", length);
+			}
+		}
+		return ticks;
+	}
+};
+
 static int getGDROMTicks()
 {
 	if (SB_GDST & 1)
@@ -1329,8 +1370,8 @@ static int getGDROMTicks()
 		if (config::FastGDRomLoad)
 			return 512;
 		u32 len = SB_GDLEN == 0 ? 0x02000000 : SB_GDLEN;
-		if (testOn())
-			return testDelay(0);
+		if (SlowDisc::now().on())
+			return SlowDisc::now().ticks();
 		if (DriveTime::on())
 		{
 			const u32 bytes = std::min(driveTime.piece(), len - SB_GDLEND);
@@ -1378,7 +1419,7 @@ static int GDRomschd(int tag, int cycles, int jitter, void *arg)
 		//make sure we don't underrun the cache :)
 		len = std::min(len, dma_buff.getSize());
 
-	len = std::min(len, DriveTime::on() && !testOn() ? driveTime.piece() : 10240u);
+	len = std::min(len, DriveTime::on() && !SlowDisc::now().on() ? driveTime.piece() : 10240u);
 	// do we need to do this for GDROM DMA?
 	if (0x8201 != (DMAC_DMAOR.full & DMAOR_MASK))
 	{
