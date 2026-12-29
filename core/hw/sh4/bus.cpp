@@ -12,11 +12,11 @@ static constexpr int WriteHold = 2;
 static constexpr int RefreshEvery = 3008, RefreshTime = 16;			// RTCOR 94 x 16 bus clocks
 static constexpr int FillRest = 6;									// a line comes as four pairs of words, two clocks apart
 
-// ROWX, LINEX in the environment: bus clocks more for an access to a row that is not open and for each line of 32 bytes. They are fitted to a whole program recorded
-// from a console, which ran slower than the measured times above alone make it. 0 and 0: the measured times.
-static int extra(const char *name, int fitted) { return 2 * (getenv(name) != nullptr ? atoi(getenv(name)) : fitted); }
-static int rowExtra() { static const int c = extra("ROWX", 10); return c; }
-static int lineExtra() { static const int c = extra("LINEX", 3); return c; }
+// ROWX, LINEX in the environment: bus clocks more for an access to a row that is not open and for each line of 32 bytes. Unless set they are 0: the measured
+// times alone. 10 and 3 were fitted to a whole program recorded from a console; with them six memory figures of single accesses are 35 to 125 % above a console's.
+static int extra(const char *name) { return 2 * (getenv(name) != nullptr ? atoi(getenv(name)) : 0); }
+static int rowExtra() { static const int c = extra("ROWX"); return c; }
+static int lineExtra() { static const int c = extra("LINEX"); return c; }
 
 struct Device { int read, writeHold, writeBusy; };
 
