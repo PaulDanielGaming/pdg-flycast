@@ -285,6 +285,12 @@ sh4dec(i0100_nnnn_0000_0011)
 // tas.b <REG_N>
 sh4dec(i0100_nnnn_0001_1011)
 {
+	// Console timing on the recompiler: by the interpreter's function, which has the bus for the read and the write
+	if (strict::recompiled)
+	{
+		dec_fallback(op);
+		return;
+	}
 	shil_param rn = mk_regi(reg_r0 + GetN(op));
 	state.info.has_readm = true;
 	state.info.has_writem = true;

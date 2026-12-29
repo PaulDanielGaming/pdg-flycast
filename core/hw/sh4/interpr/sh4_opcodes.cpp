@@ -1857,6 +1857,8 @@ sh4op(i1100_1111_iiii_iiii)
 sh4op(i0100_nnnn_0001_1011)
 {
 	u32 n = GetN(op);
+	if (strict::recompiled)
+		bus.beginBefore(strict::ahead);
 	if (bus.on)
 		bus.tas(ctx->r[n]);
 	u8 val = (u8)ReadMem8(ctx->r[n]);
@@ -1870,6 +1872,8 @@ sh4op(i0100_nnnn_0001_1011)
 	val |= 0x80;
 
 	WriteMem8(ctx->r[n], val);
+	if (strict::recompiled)
+		bus.unlock();
 
 	ctx->sr.T = srT;
 }

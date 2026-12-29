@@ -26,6 +26,9 @@ public:
 	// (sh4_sched_now64() written out: this is read several times for each instruction)
 	u64 now() const { return sh4_sched_ffb - ctx->sh4_sched_next + SH4_TIMESLICE - ctx->cycle_counter; }
 	// The instruction that issues in this clock makes the accesses that follow
+	// For the recompiler, around a tas.b: its accesses must not begin anew
+	bool hasLock() const { return locked; }
+	void unlock() { locked = false; }
 	// The same for the recompiler: the instruction issued this many clocks before the clock counted up to
 	void beginBefore(u32 clocks) {
 		begin();
