@@ -1,6 +1,7 @@
 #include <vector>
 #include "bus.h"
 #include "strict.h"
+#include "cfg/option.h"
 #include <algorithm>
 #include <cstdlib>
 
@@ -13,11 +14,12 @@ static constexpr int WriteHold = 2;
 static constexpr int RefreshEvery = 3008, RefreshTime = 16;			// RTCOR 94 x 16 bus clocks
 static constexpr int FillRest = 6;									// a line comes as four pairs of words, two clocks apart
 
-// ROWX, LINEX in the environment: bus clocks more for an access to a row that is not open and for each line of 32 bytes. Unless set they are 0: the measured
-// times alone. 10 and 3 were fitted to a whole program recorded from a console; with them six memory figures of single accesses are 35 to 125 % above a console's.
-static int extra(const char *name) { return 2 * (getenv(name) != nullptr ? atoi(getenv(name)) : 0); }
-static int rowExtra() { static const int c = extra("ROWX"); return c; }
-static int lineExtra() { static const int c = extra("LINEX"); return c; }
+// Two extras for main memory: bus clocks more for an access to a row that is not open and for each line of 32 bytes. config::MemoryTiming 0: none, the
+// measured times of single accesses alone. 1: 10 and 3, fitted to a film program recorded from a console, which ran slower than the measured times alone
+// make it; with them six memory figures of single accesses are 35 to 125 % above another console's. ROWX, LINEX in the environment: other values.
+static int fromEnvironment(const char *name) { return getenv(name) != nullptr ? atoi(getenv(name)) : -1; }
+static int rowExtra() { static const int set = fromEnvironment("ROWX"); return 2 * (set >= 0 ? set : config::MemoryTiming == 1 ? 10 : 0); }
+static int lineExtra() { static const int set = fromEnvironment("LINEX"); return 2 * (set >= 0 ? set : config::MemoryTiming == 1 ? 3 : 0); }
 
 struct Device { int read, writeHold, writeBusy; };
 

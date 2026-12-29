@@ -49,6 +49,9 @@ static void gui_settings_advanced()
 			std::array<const char *, 2> cores{ T("Interpreter, Whole Model"), T("Recompiler") };
 			OptionComboBox(T("Console Timing Core"), config::StrictCore, cores.data(), cores.size(),
 					T("Recompiler (the choice unless changed): needs CPU mode Dynarec. Counts the pipeline for each block of code, and the caches, main memory and the bus for each access; no address errors or other exceptions of the model. Interpreter: the whole model, whatever the CPU mode, slower than a console."));
+			std::array<const char *, 2> memories{ T("Measured Accesses"), T("Fitted to a Film Program") };
+			OptionComboBox(T("Main Memory Timing"), config::MemoryTiming, memories.data(), memories.size(),
+					T("Measured Accesses: the times of single accesses as recorded from a console. Fitted to a Film Program: 10 bus clocks more for a row that is not open and 3 for each line of 32 bytes, with which a film decoder ran within a millisecond a picture of another console's recording."));
 			std::array<const char *, 3> drives{ T("1.8 MB/s"), T("GDEMU"), T("GD-ROM Drive") };
 			OptionComboBox(T("Drive"), config::DriveTiming, drives.data(), drives.size(),
 					T("The drive with console timing. GDEMU is measured on a console. The GD-ROM drive goes by its published speed and access time."));

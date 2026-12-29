@@ -91,6 +91,7 @@ Option<bool> StrictTiming("", true);
 Option<int> DriveTiming("", 1);
 Option<bool> TimingReadout("");
 Option<int> StrictCore("", 1);
+Option<int> MemoryTiming("", 0);
 Option<bool> SpeedReadout("");
 Option<int> SlowDisc("");
 Option<int> BusyCard("");
