@@ -7,5 +7,10 @@ namespace strict
 extern bool on;
 // True with it: the interpreter with the whole model. False with console timing on the recompiler (RECTIME=1 in the environment, a trial)
 extern bool exact;
+// Console timing on the recompiler was asked for (RECTIME=1)
+bool recompilerAsked();
+// For the recompiler: clocks a read (0) or write (1) of a device holds the processor, by address >> 8 below H'20000000. Main memory: 0.
+// All 0 unless console timing runs on the recompiler
+extern const u16 *deviceClocks[2];
 void update();
 }

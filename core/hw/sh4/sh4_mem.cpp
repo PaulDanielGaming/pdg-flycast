@@ -309,6 +309,13 @@ u8* GetMemPtr(u32 addr, u32 size)
 
 bool strict::on;
 bool strict::exact;
+const u16 *strict::deviceClocks[2];
+
+bool strict::recompilerAsked()
+{
+	static const bool asked = getenv("RECTIME") != nullptr && atoi(getenv("RECTIME")) != 0;
+	return asked;
+}
 
 void addressError(u32 address, u32 size, bool write)
 {
@@ -323,8 +330,8 @@ void strict::update()
 {
 	const bool wasOn = on;
 	on = config::StrictTiming;
-	static const bool recompiled = getenv("RECTIME") != nullptr && atoi(getenv("RECTIME")) != 0;
-	exact = on && !(recompiled && config::DynarecEnabled);
+	exact = on && !(recompilerAsked() && config::DynarecEnabled);
+	bus.deviceTables(on && !exact);
 	static const bool model = getenv("BUS") == nullptr || atoi(getenv("BUS")) != 0;
 	bus.init(&p_sh4rcb->cntx);
 	bus.on = exact && model;

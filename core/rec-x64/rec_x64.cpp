@@ -21,6 +21,7 @@ using namespace Xbyak::util;
 #include "oslib/unwind_info.h"
 #include "oslib/virtmem.h"
 #include "cfg/option.h"
+#include "hw/sh4/strict.h"
 
 static void (*mainloop)();
 static void (*handleException)();
@@ -850,6 +851,18 @@ private:
 #endif
 		}
 	}
+	// Console timing on the recompiler: the time of a device at an address known when the block is compiled
+	void genDeviceClocks(u32 addr, int write)
+	{
+		if (!strict::recompilerAsked() || addr >= 0xE0000000 || strict::deviceClocks[write] == nullptr)
+			return;
+		const u32 clocks = strict::deviceClocks[write][(addr & 0x1FFFFFFF) >> 8];
+		if (clocks == 0)
+			return;
+		mov(rax, (uintptr_t)&sh4ctx.cycle_counter);
+		sub(dword[rax], clocks);
+	}
+
 	bool GenReadMemImmediate(const shil_opcode& op, RuntimeBlockInfo* block)
 	{
 		if (!op.rs1.is_imm())
@@ -859,6 +872,7 @@ private:
 		u32 addr;
 		if (!rdv_readMemImmediate(op.rs1._imm, op.size, ptr, isram, addr, block))
 			return false;
+		genDeviceClocks(op.rs1._imm, 0);
 
 		if (isram)
 		{
@@ -982,6 +996,7 @@ private:
 		u32 addr;
 		if (!rdv_writeMemImmediate(op.rs1._imm, op.size, ptr, isram, addr, block))
 			return false;
+		genDeviceClocks(op.rs1._imm, 1);
 		if (isram)
 		{
 			// Immediate pointer to RAM: super-duper fast access
@@ -1124,6 +1139,22 @@ private:
 				for (int op = 0; op < MemOp::Count; op++)
 				{
 					MemHandlers[type][size][op] = getCurr();
+					if (strict::recompilerAsked() && type != MemType::StoreQueue)
+					{
+						// Console timing on the recompiler: the time a device holds the processor (0 for main memory and the SH4's own registers)
+						Xbyak::Label own;
+						mov(r10d, call_regs[0]);
+						cmp(r10d, 0xE0000000);
+						jae(own);
+						and_(r10d, 0x1FFFFFFF);
+						shr(r10d, 8);
+						mov(r11, (uintptr_t)&strict::deviceClocks[op == MemOp::R ? 0 : 1]);
+						mov(r11, qword[r11]);
+						movzx(r10d, word[r11 + r10 * 2]);
+						mov(r11, (uintptr_t)&sh4ctx.cycle_counter);
+						sub(dword[r11], r10d);
+						L(own);
+					}
 					if (type == MemType::Fast && addrspace::virtmemEnabled())
 					{
 						mov(rax, (uintptr_t)addrspace::ram_base);
