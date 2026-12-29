@@ -17,6 +17,13 @@ extern bool recompiled;
 void codeMiss(u32 address, u32 began, u32 issue);
 // The same for a block of code outside the cache (P2): each word is read over the bus
 void codeUncached(const void *block);
+// An instruction that is illegal in a delay slot, by a console's answers
+bool illegalInSlot(u16 op);
+// An instruction that is illegal in user mode
+bool privileged(u16 op);
+// The pc of the access under way in recompiled code, odd (one less) in a delay slot; and where the recompiler takes up again after an exception
+extern u32 accessPc;
+extern void (*resume)();
 // Set by the recompiled code before an instruction that may reach memory: clocks of the block already counted that come after that instruction issues
 extern u32 ahead;
 u8 read8(u32 address);

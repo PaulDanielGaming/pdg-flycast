@@ -22,6 +22,7 @@
 #include "types.h"
 #include "decoder.h"
 #include "hw/sh4/modules/mmu.h"
+#include "hw/sh4/strict.h"
 #include "ssa.h"
 
 #include <deque>
@@ -59,7 +60,8 @@ public:
 		{
 			FlushAllRegs(true);
 		}
-		else if (mmu_enabled() && (op->op == shop_readm || op->op == shop_writem || op->op == shop_pref))
+		// (console timing on the recompiler: an access can raise an address error, as with the MMU)
+		else if ((mmu_enabled() || strict::recompiled) && (op->op == shop_readm || op->op == shop_writem || op->op == shop_pref))
 		{
 			FlushAllRegs(false);
 		}
@@ -416,7 +418,7 @@ private:
 			shil_opcode* op = &block->oplist[i];
 			// if a subsequent op needs all or some regs flushed to mem
 			// TODO we could look at the ifb op to optimize what to flush
-			if (op->op == shop_ifb || (mmu_enabled() && (op->op == shop_readm || op->op == shop_writem || op->op == shop_pref)))
+			if (op->op == shop_ifb || ((mmu_enabled() || strict::recompiled) && (op->op == shop_readm || op->op == shop_writem || op->op == shop_pref)))
 				return true;
 			if (op->op == shop_sync_sr && (/*reg == reg_sr_T ||*/ reg == reg_sr_status || (reg >= reg_r0 && reg <= reg_r7)
 					|| (reg >= reg_r0_Bank && reg <= reg_r7_Bank)))

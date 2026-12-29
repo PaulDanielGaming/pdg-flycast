@@ -24,6 +24,7 @@
 #include "ssa.h"
 #include "decoder.h"
 #include "hw/sh4/modules/mmu.h"
+#include "hw/sh4/strict.h"
 #include "hw/sh4/sh4_mem.h"
 
 #define SHIL_MODE 2
@@ -595,7 +596,7 @@ void SSAOptimizer::DeadCodeRemovalPass()
 		shil_opcode& op = block->oplist[opnum];
 		bool dead_code = false;
 
-		if (op.op == shop_ifb || (mmu_enabled() && (op.op == shop_readm || op.op == shop_writem)))
+		if (op.op == shop_ifb || ((mmu_enabled() || strict::recompiled) && (op.op == shop_readm || op.op == shop_writem)))
 		{
 			// if mmu enabled, mem accesses can throw an exception
 			// so last_versions must be reset so the regs are correctly saved beforehand

@@ -28,7 +28,7 @@ static Pipeline pipeline;
 
 // With console timing: the instructions that raise "illegal instruction in a delay slot", taken from a console's answer to every opcode (accucast, hil/hw/exc_suite).
 // Branches, TRAPA, what reads beside the program counter, and loads of SR
-static bool illegalInSlot(u16 op)
+bool strict::illegalInSlot(u16 op)
 {
 	const int low = op & 0xff, next = (op >> 8) & 15;
 	switch (op >> 12)
@@ -44,7 +44,7 @@ static bool illegalInSlot(u16 op)
 
 // LDC, STC, RTE, LDTLB and SLEEP are privileged, the forms of LDC and STC for GBR excepted: in user mode they are illegal instructions
 // (SH7750 hardware manual, 5.6.2 (9) and (10))
-static bool privileged(u16 op)
+bool strict::privileged(u16 op)
 {
 	const int low = op & 0xff, l = op & 15, m = (op >> 4) & 15;
 	const bool control = m != 1 && (m <= 4 || m >= 8);
@@ -70,14 +70,14 @@ void Sh4Interpreter::execute(u16 op)
 	if constexpr (Strict)
 	{
 		const u32 pc = ctx->pc - 2;
-		if (pc == slotAt && illegalInSlot(op))
+		if (pc == slotAt && strict::illegalInSlot(op))
 		{
 			// the slot of a BT/S or BF/S that was not taken
 			slotAt = ~0u;
 			throw SH4ThrownException(pc - 2, Sh4Ex_SlotIllegalInstr);
 		}
 		slotAt = (op & 0xfd00) == 0x8d00 ? pc + 2 : ~0u;
-		if (ctx->sr.MD == 0 && privileged(op))
+		if (ctx->sr.MD == 0 && strict::privileged(op))
 			throw SH4ThrownException(pc, Sh4Ex_IllegalInstr);
 		pass(pipeline.issue(op, pc, ctx->sr.T != 0, ctx->fpscr.full, ctx->sr.BL != 0));
 		if (ctx->sr.FD == 1 && OpDesc[op]->IsFloatingPoint())
@@ -336,7 +336,7 @@ void Sh4Interpreter::ExecuteDelayslot()
 		if (strict::exact)
 		{
 			slotAt = ~0u;
-			if (illegalInSlot(op))
+			if (strict::illegalInSlot(op))
 				throw SH4ThrownException(ctx->pc - 2, Sh4Ex_IllegalInstr);
 		}
 

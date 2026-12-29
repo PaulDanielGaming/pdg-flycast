@@ -18,6 +18,7 @@
 #include "strict.h"
 #include "readout.h"
 #include "bus.h"
+#include "sh4_interrupts.h"
 #include "hw/sh4/dyna/ngen.h"
 #include <cstdlib>
 #include <algorithm>
@@ -312,12 +313,37 @@ u8* GetMemPtr(u32 addr, u32 size)
 bool strict::on;
 bool strict::exact;
 
-// Console timing on the recompiler. An access the model does not take (an address the MMU has translated, or one not aligned) goes straight to memory.
+u32 strict::accessPc;
+void (*strict::resume)();
+
+// Console timing on the recompiler: an exception in an access made by recompiled code itself. That code has put its registers back before the
+// access and takes up again at the vector. (An access made by one of the interpreter's functions throws on to the recompiler's own handler.)
+[[noreturn]] static void trialRaise(const SH4ThrownException& ex)
+{
+	u32 pc = strict::accessPc;
+	if (pc & 1)
+		// in a delay slot: the branch's address
+		pc--;
+	Do_Exception(pc, ex.expEvn);
+	strict::resume();
+	die("strict::resume returned");
+}
+
+[[noreturn]] static void trialAddressError(u32 address, bool write)
+{
+	CCN_TEA = address;
+	CCN_PTEH.VPN = address >> 10;
+	throw SH4ThrownException(strict::accessPc & ~1u, write ? Sh4Ex_AddressErrorWrite : Sh4Ex_AddressErrorRead);
+}
+
+// Console timing on the recompiler. An address the MMU has translated goes straight to memory.
 template<typename T>
 static T trialRead(u32 address)
 {
-	if ((address & (sizeof(T) - 1)) != 0 || mmu_enabled())
+	if (mmu_enabled())
 		return addrspace::readt<T>(address);
+	if ((address & (sizeof(T) - 1)) != 0 || userDenied(address))
+		trialAddressError(address, false);
 	if (!bus.hasLock())
 		bus.beginBefore(strict::ahead);
 	return ocache.ReadMem<T>(address);
@@ -326,11 +352,13 @@ static T trialRead(u32 address)
 template<typename T>
 static void trialWrite(u32 address, T data)
 {
-	if ((address & (sizeof(T) - 1)) != 0 || mmu_enabled())
+	if (mmu_enabled())
 	{
 		addrspace::writet<T>(address, data);
 		return;
 	}
+	if ((address & (sizeof(T) - 1)) != 0 || userDenied(address))
+		trialAddressError(address, true);
 	if (!bus.hasLock())
 		bus.beginBefore(strict::ahead);
 	ocache.WriteMem<T>(address, data);
@@ -385,14 +413,14 @@ void strict::codeUncached(const void *blockInfo)
 	p_sh4rcb->cntx.cycle_counter -= (int)shift;
 }
 
-u8 strict::read8(u32 address) { return trialRead<u8>(address); }
-u16 strict::read16(u32 address) { return trialRead<u16>(address); }
-u32 strict::read32(u32 address) { return trialRead<u32>(address); }
-u64 strict::read64(u32 address) { return trialRead<u64>(address); }
-void strict::write8(u32 address, u8 data) { trialWrite<u8>(address, data); }
-void strict::write16(u32 address, u16 data) { trialWrite<u16>(address, data); }
-void strict::write32(u32 address, u32 data) { trialWrite<u32>(address, data); }
-void strict::write64(u32 address, u64 data) { trialWrite<u64>(address, data); }
+u8 strict::read8(u32 address) { try { return trialRead<u8>(address); } catch (const SH4ThrownException& ex) { trialRaise(ex); } }
+u16 strict::read16(u32 address) { try { return trialRead<u16>(address); } catch (const SH4ThrownException& ex) { trialRaise(ex); } }
+u32 strict::read32(u32 address) { try { return trialRead<u32>(address); } catch (const SH4ThrownException& ex) { trialRaise(ex); } }
+u64 strict::read64(u32 address) { try { return trialRead<u64>(address); } catch (const SH4ThrownException& ex) { trialRaise(ex); } }
+void strict::write8(u32 address, u8 data) { try { trialWrite<u8>(address, data); } catch (const SH4ThrownException& ex) { trialRaise(ex); } }
+void strict::write16(u32 address, u16 data) { try { trialWrite<u16>(address, data); } catch (const SH4ThrownException& ex) { trialRaise(ex); } }
+void strict::write32(u32 address, u32 data) { try { trialWrite<u32>(address, data); } catch (const SH4ThrownException& ex) { trialRaise(ex); } }
+void strict::write64(u32 address, u64 data) { try { trialWrite<u64>(address, data); } catch (const SH4ThrownException& ex) { trialRaise(ex); } }
 
 bool strict::recompiled;
 u32 strict::ahead;
@@ -447,15 +475,16 @@ void SetMemoryHandlers()
 	{
 		// (the recompiler reads its code straight from memory)
 		IReadMem16 = &addrspace::read16;
-		ReadMem8 = &strict::read8;
-		ReadMem16 = &strict::read16;
-		ReadMem32 = &strict::read32;
-		ReadMem64 = &strict::read64;
+		// (for the interpreter's functions: these throw, and the recompiler's call of the function catches)
+		ReadMem8 = &trialRead<u8>;
+		ReadMem16 = &trialRead<u16>;
+		ReadMem32 = &trialRead<u32>;
+		ReadMem64 = &trialRead<u64>;
 
-		WriteMem8 = &strict::write8;
-		WriteMem16 = &strict::write16;
-		WriteMem32 = &strict::write32;
-		WriteMem64 = &strict::write64;
+		WriteMem8 = &trialWrite<u8>;
+		WriteMem16 = &trialWrite<u16>;
+		WriteMem32 = &trialWrite<u32>;
+		WriteMem64 = &trialWrite<u64>;
 
 		return;
 	}

@@ -163,7 +163,8 @@ public:
 			{
 			case shop_ifb:
 				genAhead(block, op);
-				if (mmu_enabled())
+				// (console timing on the recompiler: the interpreter's function can raise an exception, as with the MMU)
+				if (mmu_enabled() || strict::recompiled)
 				{
 					mov(call_regs64[2], reinterpret_cast<uintptr_t>(*OpDesc[op.rs3._imm]->oph));	// op handler
 					mov(call_regs[3], block->vaddr + op.guest_offs - (op.delay_slot ? 1 : 0));	// pc
@@ -178,7 +179,7 @@ public:
 				mov(call_regs[1], op.rs3._imm);
 				mov(call_regs64[0], (uintptr_t)&sh4ctx);
 
-				if (!mmu_enabled())
+				if (!mmu_enabled() && !strict::recompiled)
 					GenCall(OpDesc[op.rs3._imm]->oph);
 				else
 					GenCall(interpreter_fallback);
@@ -768,6 +769,7 @@ public:
 		ready();
 		mainloop = (void (*)())getCode();
 		handleException = (void(*)())handleExceptionLabel.getAddress();
+		strict::resume = handleException;
 
 		codeBuffer.advance(getSize());
 	}
@@ -904,6 +906,8 @@ private:
 		const u32 at = it == block->issueClock.end() ? block->guest_cycles : it->second;
 		mov(rax, (uintptr_t)&strict::ahead);
 		mov(dword[rax], block->guest_cycles > at ? block->guest_cycles - at : 0);
+		mov(rax, (uintptr_t)&strict::accessPc);
+		mov(dword[rax], block->vaddr + op.guest_offs - (op.delay_slot ? 1 : 0));
 	}
 
 	bool GenReadMemImmediate(const shil_opcode& op, RuntimeBlockInfo* block)

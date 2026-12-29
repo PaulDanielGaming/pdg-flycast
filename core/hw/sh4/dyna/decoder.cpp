@@ -65,6 +65,17 @@ static void Emit(shilop op, shil_param rd = shil_param(), shil_param rs1 = shil_
 	blk->oplist.push_back(sp);
 }
 
+// The instruction is a branch with a delay slot
+static bool hasDelaySlot(u32 op)
+{
+	return (op & 0xe000) == 0xa000 || (op & 0xfd00) == 0x8d00 || (op & 0xf0df) == 0x0003 || (op & 0xf0df) == 0x400b || (op & 0xffdf) == 0x000b;
+}
+
+static bool slotRaises(u32 op)
+{
+	return strict::illegalInSlot(op) || OpDesc[op]->SetPC() || (Sh4cntx.sr.MD == 0 && strict::privileged(op));
+}
+
 static void dec_fallback(u32 op)
 {
 	shil_opcode opcd;
@@ -769,7 +780,7 @@ static bool dec_generic(u32 op)
 			bool update_after=false;
 			if ((s32)e<0)
 			{
-				if (rs1._reg!=rs2._reg && !mmu_enabled()) //reg shouldn't be updated if its written
+				if (rs1._reg!=rs2._reg && !mmu_enabled() && !strict::recompiled) //reg shouldn't be updated if its written
 				{
 					Emit(shop_sub,rs1,rs1,mk_imm(-e));
 				}
@@ -1007,6 +1018,35 @@ bool dec_DecodeBlock(RuntimeBlockInfo* rbi,u32 max_cycles)
 				else
 				{
 					u32 op = IReadMem16(state.cpu.rpc);
+
+					// Console timing on the recompiler: a branch whose delay slot holds an instruction that is illegal there. It gets a block
+					// of its own, and when that block is asked for the exception is raised, after the branch's own effect on PR
+					// (or an instruction this recompiler takes for one that sets the pc, such as a code that is no instruction)
+					if (strict::recompiled && !state.cpu.is_delayslot && hasDelaySlot(op) && slotRaises(IReadMem16(state.cpu.rpc + 2)))
+					{
+						if (blk->guest_opcodes != 0)
+						{
+							dec_End(state.cpu.rpc, BET_StaticJump, false);
+							break;
+						}
+						if ((op & 0xf000) == 0xb000 || (op & 0xf0ff) == 0x0003 || (op & 0xf0ff) == 0x400b)
+							Sh4cntx.pr = state.cpu.rpc + 4;
+						Do_Exception(state.cpu.rpc, Sh4Ex_SlotIllegalInstr);
+						return false;
+					}
+
+					// Console timing on the recompiler: a privileged instruction met in user mode, in the same way. (A block made in
+					// privileged mode and run again in user mode does not raise it.)
+					if (strict::recompiled && !state.cpu.is_delayslot && Sh4cntx.sr.MD == 0 && strict::privileged(op))
+					{
+						if (blk->guest_opcodes != 0)
+						{
+							dec_End(state.cpu.rpc, BET_StaticJump, false);
+							break;
+						}
+						Do_Exception(state.cpu.rpc, Sh4Ex_IllegalInstr);
+						return false;
+					}
 
 					blk->guest_opcodes++;
 					dec_updateBlockCycles(blk, op);
