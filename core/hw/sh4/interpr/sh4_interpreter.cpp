@@ -181,6 +181,17 @@ void Sh4Interpreter::runLoop()
 						const u32 pc0 = ctx->pc;
 						if (!profiled && !readout.on)
 						{
+							// An instruction that is in the cache is taken from its line with one look-up. (The rest is as ReadNexOp and
+							// Sh4ICache::ReadMem do it: no odd address, and in user mode none from H'80000000 up.)
+							const u8 *line = bus.on ? icache.held(pc0) : nullptr;
+							if (line != nullptr && (pc0 & 1) == 0 && ((s32)pc0 >= 0 || ctx->sr.MD != 0))
+							{
+								pipeline.fetch(pc0, true);
+								ctx->pc = pc0 + 2;
+								bus.fetchCached();
+								execute<Strict>(*(const u16 *)&line[pc0 & 0x1f]);
+								continue;
+							}
 							pipeline.fetch(pc0, icache.holds(pc0));
 							execute<Strict>(ReadNexOp());
 							continue;

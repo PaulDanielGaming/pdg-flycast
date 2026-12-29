@@ -10,6 +10,9 @@
 #include <deque>
 #include <utility>
 
+// (sh4_sched.cpp)
+extern u64 sh4_sched_ffb;
+
 class Sh4Bus
 {
 public:
@@ -20,7 +23,8 @@ public:
 	void init(Sh4Context *ctx) { this->ctx = ctx; }
 	// The clock has been set back or forward (a reset, a loaded state): start again at the next instruction
 	void restart() { stale = true; }
-	u64 now() const { return sh4_sched_now64() + SH4_TIMESLICE - ctx->cycle_counter; }
+	// (sh4_sched_now64() written out: this is read several times for each instruction)
+	u64 now() const { return sh4_sched_ffb - ctx->sh4_sched_next + SH4_TIMESLICE - ctx->cycle_counter; }
 	// The instruction that issues in this clock makes the accesses that follow
 	void begin() {
 		if (stale)

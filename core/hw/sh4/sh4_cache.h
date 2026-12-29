@@ -128,6 +128,16 @@ public:
 		return line.valid && line.address == ((address >> 10) & 0x7ffff);
 	}
 
+	// The line that holds the instruction at address, when ReadMem would find it there with nothing else to do: the cache is on, no address is
+	// translated, and the address is one the cache serves. Otherwise null
+	const u8 *held(u32 address) const
+	{
+		if (!CCN_CCR.ICE || mmu_enabled() || CCN_MMUCR.AT != 0 || (address >> 29) == 5 || (address >> 29) == 7)
+			return nullptr;
+		const cache_line& line = lines[lineIndex(address)];
+		return line.valid && line.address == ((address >> 10) & 0x7ffff) ? line.data : nullptr;
+	}
+
 	// The fetch has run on into this line, behind a branch: it is read for nothing. False: it is there already, or not in main memory
 	bool readAhead(u32 address, s64& data)
 	{

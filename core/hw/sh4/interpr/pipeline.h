@@ -807,5 +807,5 @@ private:
 	s64 dataLate = 0;
 	u32 aheadLine = 0;
 	s64 recent[8] = {};
-	int recentAt = 0;
+	unsigned recentAt = 0;
 };

@@ -30,7 +30,7 @@ struct sched_list
 	int end;
 };
 
-static u64 sh4_sched_ffb;
+u64 sh4_sched_ffb;
 static std::vector<sched_list> sch_list;
 static int sh4_sched_next_id = -1;
 

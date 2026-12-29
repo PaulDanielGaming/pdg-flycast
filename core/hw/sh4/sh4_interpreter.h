@@ -25,6 +25,11 @@ protected:
 
 private:
 	template<bool Strict>
+#ifdef _MSC_VER
+	__forceinline
+#else
+	__attribute__((always_inline))
+#endif
 	void execute(u16 op);
 	void pass(u64 clock);
 	u32 slotAt = ~0u;
