@@ -1,7 +1,7 @@
 // The bus with console timing: what each access costs and who waits for whom. One access at a time has the bus; a read holds the program until its data is back,
 // a write only until it is under way. Main memory is four banks with one open row of 2 KB each. A DMA has the bus in windows and lets one access in between two.
 // The figures are measured on a console and come from accucast (docs/sh4-timing.md, MIT licence, https://github.com/beigeceleron/accucast).
-// To them come two extras for main memory, fitted to a program recorded from a console (ROWX and LINEX, bus.cpp).
+// Two extras for main memory can be added from the environment (ROWX and LINEX, bus.cpp); without them the measured times alone count.
 // Times are SH4 clocks from power on. BUS=0 in the environment: the fixed times of sh4_cycles.cpp instead.
 #pragma once
 #include "types.h"
