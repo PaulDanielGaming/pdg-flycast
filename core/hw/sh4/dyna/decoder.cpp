@@ -297,6 +297,9 @@ sh4dec(i0100_nnnn_0001_1011)
 //nop !
 sh4dec(i0000_0000_0000_1001)
 {
+	// nop; and ocbi, ocbp, ocbwb, which do nothing without the data cache's model
+	if (strict::recompiled && (op & 0xf00f) == 0x0003)
+		dec_fallback(op);
 }
 
 //fschg
@@ -648,6 +651,9 @@ static bool dec_generic(u32 op)
 {
 	DecMode mode;DecParam d;DecParam s;shilop natop;u32 e;
 	if (OpDesc[op]->decode==0)
+		return false;
+	// Console timing on the recompiler: movca.l and pref by the interpreter's functions, for the data cache's model
+	if (strict::recompiled && ((op & 0xf0ff) == 0x00c3 || (op & 0xf0ff) == 0x0083))
 		return false;
 	
 	u64 inf=OpDesc[op]->decode;

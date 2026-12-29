@@ -62,29 +62,6 @@ static Device device(u32 addr)
 	}
 }
 
-void Sh4Bus::deviceTables(bool on)
-{
-	constexpr u32 Entries = 0x20000000 >> 8;
-	static std::vector<u16> clocks[2], none;
-	if (none.empty())
-	{
-		none.assign(Entries, 0);
-		for (std::vector<u16>& c : clocks)
-			c.assign(Entries, 0);
-		for (u32 i = 0; i < Entries; i++)
-		{
-			const u32 addr = i << 8;
-			if (isRam(addr))
-				continue;
-			const Device d = device(addr);
-			clocks[0][i] = d.read;
-			clocks[1][i] = d.writeHold;
-		}
-	}
-	for (int w = 0; w < 2; w++)
-		strict::deviceClocks[w] = on ? clocks[w].data() : none.data();
-}
-
 static u64 even(u64 t) { return (t + 1) & ~1ull; }
 
 void Sh4Bus::reset()

@@ -234,7 +234,7 @@ public:
 					genMmuLookup(block, op, 0);
 
 					int size = op.size == 1 ? MemSize::S8 : op.size == 2 ? MemSize::S16 : op.size == 4 ? MemSize::S32 : MemSize::S64;
-					GenCall((void (*)())MemHandlers[optimise ? MemType::Fast : MemType::Slow][size][MemOp::R], mmu_enabled());
+					GenCall((void (*)())MemHandlers[optimise && !strict::recompiled ? MemType::Fast : MemType::Slow][size][MemOp::R], mmu_enabled());
 
 #if ALLOC_F64 == false
 					if (size == MemSize::S64)
@@ -281,7 +281,7 @@ public:
 						shil_param_to_host_reg(op.rs2, call_regs64[1]);
 
 					int size = op.size == 1 ? MemSize::S8 : op.size == 2 ? MemSize::S16 : op.size == 4 ? MemSize::S32 : MemSize::S64;
-					GenCall((void (*)())MemHandlers[optimise ? MemType::Fast : MemType::Slow][size][MemOp::W], mmu_enabled());
+					GenCall((void (*)())MemHandlers[optimise && !strict::recompiled ? MemType::Fast : MemType::Slow][size][MemOp::W], mmu_enabled());
 				}
 			}
 			break;
@@ -851,28 +851,18 @@ private:
 #endif
 		}
 	}
-	// Console timing on the recompiler: the time of a device at an address known when the block is compiled
-	void genDeviceClocks(u32 addr, int write)
-	{
-		if (!strict::recompiled || addr >= 0xE0000000 || strict::deviceClocks[write] == nullptr)
-			return;
-		const u32 clocks = strict::deviceClocks[write][(addr & 0x1FFFFFFF) >> 8];
-		if (clocks == 0)
-			return;
-		mov(rax, (uintptr_t)&sh4ctx.cycle_counter);
-		sub(dword[rax], clocks);
-	}
-
 	bool GenReadMemImmediate(const shil_opcode& op, RuntimeBlockInfo* block)
 	{
 		if (!op.rs1.is_imm())
+			return false;
+		// Console timing on the recompiler: every access goes through the data cache's model
+		if (strict::recompiled)
 			return false;
 		void *ptr;
 		bool isram;
 		u32 addr;
 		if (!rdv_readMemImmediate(op.rs1._imm, op.size, ptr, isram, addr, block))
 			return false;
-		genDeviceClocks(op.rs1._imm, 0);
 
 		if (isram)
 		{
@@ -991,12 +981,14 @@ private:
 	{
 		if (!op.rs1.is_imm())
 			return false;
+		// Console timing on the recompiler: every access goes through the data cache's model
+		if (strict::recompiled)
+			return false;
 		void *ptr;
 		bool isram;
 		u32 addr;
 		if (!rdv_writeMemImmediate(op.rs1._imm, op.size, ptr, isram, addr, block))
 			return false;
-		genDeviceClocks(op.rs1._imm, 1);
 		if (isram)
 		{
 			// Immediate pointer to RAM: super-duper fast access
@@ -1139,22 +1131,6 @@ private:
 				for (int op = 0; op < MemOp::Count; op++)
 				{
 					MemHandlers[type][size][op] = getCurr();
-					if (strict::recompiled && type != MemType::StoreQueue)
-					{
-						// Console timing on the recompiler: the time a device holds the processor (0 for main memory and the SH4's own registers)
-						Xbyak::Label own;
-						mov(r10d, call_regs[0]);
-						cmp(r10d, 0xE0000000);
-						jae(own);
-						and_(r10d, 0x1FFFFFFF);
-						shr(r10d, 8);
-						mov(r11, (uintptr_t)&strict::deviceClocks[op == MemOp::R ? 0 : 1]);
-						mov(r11, qword[r11]);
-						movzx(r10d, word[r11 + r10 * 2]);
-						mov(r11, (uintptr_t)&sh4ctx.cycle_counter);
-						sub(dword[r11], r10d);
-						L(own);
-					}
 					if (type == MemType::Fast && addrspace::virtmemEnabled())
 					{
 						mov(rax, (uintptr_t)addrspace::ram_base);
@@ -1219,27 +1195,27 @@ private:
 					}
 					else
 					{
-						// Slow path
+						// Slow path. Console timing on the recompiler: the data cache's and the bus's model (strict.h)
 						if (op == MemOp::R)
 						{
 							switch (size) {
 							case MemSize::S8:
 								sub(rsp, STACK_ALIGN);
-								call((const void *)addrspace::read8);
+								call(strict::recompiled ? (const void *)strict::read8 : (const void *)addrspace::read8);
 								movsx(eax, al);
 								add(rsp, STACK_ALIGN);
 								break;
 							case MemSize::S16:
 								sub(rsp, STACK_ALIGN);
-								call((const void *)addrspace::read16);
+								call(strict::recompiled ? (const void *)strict::read16 : (const void *)addrspace::read16);
 								movsx(eax, ax);
 								add(rsp, STACK_ALIGN);
 								break;
 							case MemSize::S32:
-								jmp((const void *)addrspace::read32);	// tail call
+								jmp(strict::recompiled ? (const void *)strict::read32 : (const void *)addrspace::read32);	// tail call
 								continue;
 							case MemSize::S64:
-								jmp((const void *)addrspace::read64);	// tail call
+								jmp(strict::recompiled ? (const void *)strict::read64 : (const void *)addrspace::read64);	// tail call
 								continue;
 							default:
 								die("1..8 bytes");
@@ -1249,16 +1225,16 @@ private:
 						{
 							switch (size) {
 							case MemSize::S8:
-								jmp((const void *)addrspace::write8);		// tail call
+								jmp(strict::recompiled ? (const void *)strict::write8 : (const void *)addrspace::write8);		// tail call
 								continue;
 							case MemSize::S16:
-								jmp((const void *)addrspace::write16);	// tail call
+								jmp(strict::recompiled ? (const void *)strict::write16 : (const void *)addrspace::write16);	// tail call
 								continue;
 							case MemSize::S32:
-								jmp((const void *)addrspace::write32);	// tail call
+								jmp(strict::recompiled ? (const void *)strict::write32 : (const void *)addrspace::write32);	// tail call
 								continue;
 							case MemSize::S64:
-								jmp((const void *)addrspace::write64);	// tail call
+								jmp(strict::recompiled ? (const void *)strict::write64 : (const void *)addrspace::write64);	// tail call
 								continue;
 							default:
 								die("1..8 bytes");

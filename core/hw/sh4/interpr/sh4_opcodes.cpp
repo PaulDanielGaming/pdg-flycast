@@ -789,7 +789,7 @@ sh4op(i0000_nnnn_1100_0011)
 {
 	u32 n = GetN(op);
 	struct Allocate {
-		Allocate() { g_movca = strict::exact; }
+		Allocate() { g_movca = strict::on; }
 		// (also when the write raises an exception)
 		~Allocate() { g_movca = false; }
 	} allocate;
@@ -1123,10 +1123,11 @@ sh4op(i0000_0000_0011_1000)
 //ocbi @<REG_N>
 sh4op(i0000_nnnn_1001_0011)
 {
-	if (strict::exact)
+	if (strict::on)
 	{
 		// (in user mode: which of the two address errors each cache instruction gives is a console's answer, accucast hil/hw/exc_suite)
-		if (userDenied(ctx->r[GetN(op)])) addressError(ctx->r[GetN(op)], 4, true);
+		if (strict::exact && userDenied(ctx->r[GetN(op)])) addressError(ctx->r[GetN(op)], 4, true);
+		if (strict::recompiled) bus.begin();
 		ocache.WriteBack(ctx->r[GetN(op)], false, true);
 	}
 }
@@ -1134,9 +1135,10 @@ sh4op(i0000_nnnn_1001_0011)
 //ocbp @<REG_N>
 sh4op(i0000_nnnn_1010_0011)
 {
-	if (strict::exact)
+	if (strict::on)
 	{
-		if (userDenied(ctx->r[GetN(op)])) addressError(ctx->r[GetN(op)], 4, false);
+		if (strict::exact && userDenied(ctx->r[GetN(op)])) addressError(ctx->r[GetN(op)], 4, false);
+		if (strict::recompiled) bus.begin();
 		ocache.WriteBack(ctx->r[GetN(op)], true, true);
 	}
 }
@@ -1144,9 +1146,10 @@ sh4op(i0000_nnnn_1010_0011)
 //ocbwb @<REG_N>
 sh4op(i0000_nnnn_1011_0011)
 {
-	if (strict::exact)
+	if (strict::on)
 	{
-		if (userDenied(ctx->r[GetN(op)])) addressError(ctx->r[GetN(op)], 4, false);
+		if (strict::exact && userDenied(ctx->r[GetN(op)])) addressError(ctx->r[GetN(op)], 4, false);
+		if (strict::recompiled) bus.begin();
 		ocache.WriteBack(ctx->r[GetN(op)], true, false);
 	}
 }
@@ -1159,6 +1162,8 @@ sh4op(i0000_nnnn_1000_0011)
 
 	if (strict::exact && userDenied(Dest))
 		addressError(Dest, 4, false);
+	if (strict::recompiled)
+		bus.begin();
 	if ((Dest >> 26) == 0x38) // Store Queue
 	{
 		if (bus.on)
@@ -1168,7 +1173,7 @@ sh4op(i0000_nnnn_1000_0011)
 		}
 		ctx->doSqWrite(Dest, ctx);
 	}
-	else if (strict::exact)
+	else if (strict::on)
 	{
 		ocache.Prefetch(Dest);
 	}

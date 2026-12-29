@@ -310,7 +310,41 @@ u8* GetMemPtr(u32 addr, u32 size)
 
 bool strict::on;
 bool strict::exact;
-const u16 *strict::deviceClocks[2];
+
+// Console timing on the recompiler. An access the model does not take (an address the MMU has translated, or one not aligned) goes straight to memory.
+template<typename T>
+static T trialRead(u32 address)
+{
+	if ((address & (sizeof(T) - 1)) != 0 || mmu_enabled())
+		return addrspace::readt<T>(address);
+	bus.begin();
+	return ocache.ReadMem<T>(address);
+}
+
+template<typename T>
+static void trialWrite(u32 address, T data)
+{
+	if ((address & (sizeof(T) - 1)) != 0 || mmu_enabled())
+	{
+		addrspace::writet<T>(address, data);
+		return;
+	}
+	bus.begin();
+	ocache.WriteMem<T>(address, data);
+	// Main memory gets the data at once as well: the recompiler reads its code and its constants there, not through the cache.
+	// (A line dropped by ocbi without being written back is therefore in memory all the same.)
+	if ((address & 0x1c000000) == 0x0c000000 && address < 0xe0000000)
+		addrspace::writet<T>(address, data);
+}
+
+u8 strict::read8(u32 address) { return trialRead<u8>(address); }
+u16 strict::read16(u32 address) { return trialRead<u16>(address); }
+u32 strict::read32(u32 address) { return trialRead<u32>(address); }
+u64 strict::read64(u32 address) { return trialRead<u64>(address); }
+void strict::write8(u32 address, u8 data) { trialWrite<u8>(address, data); }
+void strict::write16(u32 address, u16 data) { trialWrite<u16>(address, data); }
+void strict::write32(u32 address, u32 data) { trialWrite<u32>(address, data); }
+void strict::write64(u32 address, u64 data) { trialWrite<u64>(address, data); }
 
 bool strict::recompiled;
 
@@ -330,7 +364,6 @@ void strict::update()
 	const bool wasRecompiled = recompiled;
 	recompiled = on && config::StrictCore == 1 && config::DynarecEnabled;
 	exact = on && !recompiled;
-	bus.deviceTables(recompiled);
 #if FEAT_SHREC != DYNAREC_NONE
 	// The recompiler's blocks and its memory handlers are made for one way of counting
 	if (recompiled != wasRecompiled && Sh4Recompiler::Instance != nullptr)
@@ -338,7 +371,7 @@ void strict::update()
 #endif
 	static const bool model = getenv("BUS") == nullptr || atoi(getenv("BUS")) != 0;
 	bus.init(&p_sh4rcb->cntx);
-	bus.on = exact && model;
+	bus.on = on && model;
 	if (bus.on && !wasOn)
 		bus.restart();
 	readout.update();
@@ -348,14 +381,30 @@ void SetMemoryHandlers()
 {
 	static bool cachesInUse;
 
-	if (cachesInUse && !strict::exact)
+	if (cachesInUse && !strict::on)
 	{
 		// Console timing has been switched off: main memory gets what the caches hold
 		ocache.WriteBackAll();
 		icache.Invalidate();
 	}
 
-	cachesInUse = strict::exact;
+	cachesInUse = strict::on;
+	if (strict::recompiled)
+	{
+		// (the recompiler reads its code straight from memory)
+		IReadMem16 = &addrspace::read16;
+		ReadMem8 = &strict::read8;
+		ReadMem16 = &strict::read16;
+		ReadMem32 = &strict::read32;
+		ReadMem64 = &strict::read64;
+
+		WriteMem8 = &strict::write8;
+		WriteMem16 = &strict::write16;
+		WriteMem32 = &strict::write32;
+		WriteMem64 = &strict::write64;
+
+		return;
+	}
 	if (strict::exact)
 	{
 		IReadMem16 = &IReadCachedMem;

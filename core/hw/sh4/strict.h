@@ -1,5 +1,6 @@
 // Console timing: the interpreter with the time of the SH4's pipeline, its two caches and the bus, and the checks a console makes on DMA addresses.
 #pragma once
+#include "types.h"
 
 namespace strict
 {
@@ -7,10 +8,17 @@ namespace strict
 extern bool on;
 // True with it on the interpreter, with the whole model (config::StrictCore 0)
 extern bool exact;
-// True with it on the recompiler, a trial (config::StrictCore 1): a block's clocks by the pipeline's rules and the devices' times, nothing else of the model
+// True with it on the recompiler, a trial (config::StrictCore 1): a block's clocks by the pipeline's rules, data accesses through the data cache's
+// and the bus's model. No instruction cache, no exceptions of the model
 extern bool recompiled;
-// For the recompiler: clocks a read (0) or write (1) of a device holds the processor, by address >> 8 below H'20000000. Main memory: 0.
-// All 0 unless console timing runs on the recompiler
-extern const u16 *deviceClocks[2];
+// The recompiler's memory accesses while recompiled is true: through the data cache's and the bus's model, as the interpreter's
+u8 read8(u32 address);
+u16 read16(u32 address);
+u32 read32(u32 address);
+u64 read64(u32 address);
+void write8(u32 address, u8 data);
+void write16(u32 address, u16 data);
+void write32(u32 address, u32 data);
+void write64(u32 address, u64 data);
 void update();
 }

@@ -74,7 +74,7 @@ static void CCN_CCR_write(u32 addr, u32 value)
 	}
 	if (temp.OCI) {
 		DEBUG_LOG(SH4, "Sh4: o-cache invalidation %08X", Sh4cntx.pc);
-		if (strict::exact)
+		if (strict::on)
 			ocache.Invalidate();
 		temp.OCI = 0;
 	}
