@@ -420,12 +420,16 @@ public:
 #else
 	RendererOption() : Option<RenderType>("pvr.rend",
 #endif
+			// Transparent polygons sorted per pixel, the accurate way, unless changed. A graphics card without it gets the same API
+			// without it (rend_create_renderer)
 #if defined(USE_DX11)
-			RenderType::DirectX11
+			RenderType::DirectX11_OIT
 #elif defined(USE_DX9)
 			RenderType::DirectX9
 #elif !defined(USE_OPENGL)
-			RenderType::Vulkan
+			RenderType::Vulkan_OIT
+#elif !defined(GLES2) && !defined(__APPLE__)
+			RenderType::OpenGL_OIT
 #else
 			RenderType::OpenGL
 #endif

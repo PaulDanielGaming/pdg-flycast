@@ -1,5 +1,6 @@
 #include "gtest/gtest.h"
 #include "types.h"
+#include "cfg/option.h"
 #include "hw/sh4/modules/modules.h"
 #include "hw/sh4/sh4_if.h"
 #include "hw/sh4/sh4_mmr.h"
@@ -7,6 +8,8 @@
 
 class TimerTest : public ::testing::Test {
 	void SetUp() override {
+		// (framebuffer emulation hands each picture to a renderer and waits for it; these tests have none)
+		config::EmulateFramebuffer.override(false);
 		tmu.init();
 	}
 	void TearDown() override {

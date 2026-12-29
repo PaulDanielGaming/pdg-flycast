@@ -1,3 +1,4 @@
+#include "wsi/context.h"
 #include "Renderer_if.h"
 #include "rendertime.h"
 #include "spg.h"
@@ -437,6 +438,16 @@ static void rend_create_renderer()
 #ifdef NO_REND
 	renderer	 = rend_norend();
 #else
+	// Sorting per pixel is the choice unless changed; a graphics card without it gets the same API without it
+	if (GraphicsContext::Instance() != nullptr && !GraphicsContext::Instance()->hasPerPixel())
+	{
+		if (config::RendererType == RenderType::OpenGL_OIT)
+			config::RendererType.override(RenderType::OpenGL);
+		else if (config::RendererType == RenderType::Vulkan_OIT)
+			config::RendererType.override(RenderType::Vulkan);
+		else if (config::RendererType == RenderType::DirectX11_OIT)
+			config::RendererType.override(RenderType::DirectX11);
+	}
 	switch (config::RendererType)
 	{
 	default:

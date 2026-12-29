@@ -52,7 +52,7 @@ Option<int, false> UITheme("UITheme", 0);
 
 // Sound
 
-Option<bool> DSPEnabled("aica.DSPEnabled", false);
+Option<bool> DSPEnabled("aica.DSPEnabled", true);
 #if HOST_CPU == CPU_ARM
 Option<int> AudioBufferSize("aica.BufferSize", 5644);	// 128 ms
 #else
@@ -77,7 +77,7 @@ Option<bool> UseMipmaps("rend.UseMipmaps", true);
 Option<bool> Widescreen("rend.WideScreen");
 Option<bool> SuperWidescreen("rend.SuperWideScreen");
 Option<bool> ShowFPS("rend.ShowFPS");
-Option<bool> RenderToTextureBuffer("rend.RenderToTextureBuffer");
+Option<bool> RenderToTextureBuffer("rend.RenderToTextureBuffer", true);
 Option<bool> TranslucentPolygonDepthMask("rend.TranslucentPolygonDepthMask");
 Option<bool> ModifierVolumes("rend.ModifierVolumes", true);
 Option<int> TextureUpscale("rend.TextureUpscale2", 1);
@@ -125,7 +125,7 @@ Option<bool> NativeDepthInterpolation("rend.NativeDepthInterpolation", true);
 #else
 Option<bool> NativeDepthInterpolation("rend.NativeDepthInterpolation", false);
 #endif
-Option<bool> EmulateFramebuffer("rend.EmulateFramebuffer", false);
+Option<bool> EmulateFramebuffer("rend.EmulateFramebuffer", true);
 Option<bool> FixUpscaleBleedingEdge("rend.FixUpscaleBleedingEdge", true);
 Option<bool> CustomGpuDriver("rend.CustomGpuDriver", false);
 Option<bool> FramePacing("rend.FramePacing", true);
