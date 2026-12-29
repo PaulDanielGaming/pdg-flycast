@@ -558,6 +558,20 @@ struct maple_sega_vmu: maple_base
 				return MDRS_DeviceStatus;
 			}
 
+		// A console's card answers for its clock function with its buttons, none pressed here; for another function and for a frame too short as below
+		// (accucast hil/hw/maple_time_vmu.txt, cases 2, 9, 13 and 14)
+		case MDCF_GetCondition:
+			if (!strict::on)
+				return MDRE_UnknownCmd;
+			if (r_count() < 4)
+				return MDRE_TransmitAgain;
+			if (r32() != MFID_3_Clock)
+				return MDRE_UnknownFunction;
+			w32(MFID_3_Clock);
+			w32(0xff);
+			return MDRS_DataTransfer;
+
+
 			//in[0] is function used
 			//out[0] is function used
 		case MDCF_GetMediaInfo:
@@ -635,22 +649,28 @@ struct maple_sega_vmu: maple_base
 
 		case MDCF_BlockRead:
 			{
+				if (strict::on && r_count() < 8)
+					return MDRE_TransmitAgain;
 				u32 function=r32();
 				switch(function)
 				{
 				case MFID_1_Storage:
 					{
-						w32(MFID_1_Storage);
 						u32 xo=r32();
 						u32 Block = (SWAP32(xo))&0xffff;
+						if (Block > 255 && strict::on)
+						{
+							// (the word a console's card sends with this error: accucast hil/hw/maple_time_vmu.txt, case 8)
+							w32(0x04000000);
+							return MDRE_FileError;
+						}
+						w32(MFID_1_Storage);
 						w32(xo);
 
 						if (Block>255)
 						{
 							DEBUG_LOG(MAPLE, "Block read : %d", Block);
 							DEBUG_LOG(MAPLE, "BLOCK READ ERROR");
-							if (strict::on)
-								return MDRE_FileError;
 							Block&=255;
 						}
 						else

@@ -21,6 +21,7 @@ Sh4OCache ocache;
 Sh4Interpreter *Sh4Interpreter::Instance;
 
 #include "pipeline.h"
+#include "fpexc.h"
 #include "../readout.h"
 
 static Pipeline pipeline;
@@ -37,6 +38,20 @@ static bool illegalInSlot(u16 op)
 	case 8: return next == 9 || next == 11 || next == 13 || next == 15;
 	case 9: case 10: case 11: case 13: return true;
 	case 12: return next == 3 || next == 7;
+	default: return false;
+	}
+}
+
+// LDC, STC, RTE, LDTLB and SLEEP are privileged, the forms of LDC and STC for GBR excepted: in user mode they are illegal instructions
+// (SH7750 hardware manual, 5.6.2 (9) and (10))
+static bool privileged(u16 op)
+{
+	const int low = op & 0xff, l = op & 15, m = (op >> 4) & 15;
+	const bool control = m != 1 && (m <= 4 || m >= 8);
+	switch (op >> 12)
+	{
+	case 0: return op == 0x002b || op == 0x001b || op == 0x0038 || (l == 2 && control) || low == 0x3a || low == 0xfa;
+	case 4: return ((l == 3 || l == 7 || l == 14) && control) || low == 0x32 || low == 0xf2 || low == 0xf6 || low == 0xfa;
 	default: return false;
 	}
 }
@@ -62,9 +77,13 @@ void Sh4Interpreter::execute(u16 op)
 			throw SH4ThrownException(pc - 2, Sh4Ex_SlotIllegalInstr);
 		}
 		slotAt = (op & 0xfd00) == 0x8d00 ? pc + 2 : ~0u;
+		if (ctx->sr.MD == 0 && privileged(op))
+			throw SH4ThrownException(pc, Sh4Ex_IllegalInstr);
 		pass(pipeline.issue(op, pc, ctx->sr.T != 0, ctx->fpscr.full, ctx->sr.BL != 0));
 		if (ctx->sr.FD == 1 && OpDesc[op]->IsFloatingPoint())
 			throw SH4ThrownException(pc, Sh4Ex_FpuDisabled);
+		if ((op >> 12) == 15 && fpexc::check(ctx, op))
+			throw SH4ThrownException(pc, Sh4Ex_FpuError);
 		if (const u32 line = pipeline.ahead())
 		{
 			s64 data;
@@ -112,7 +131,8 @@ void Sh4Interpreter::setRatio()
 u16 Sh4Interpreter::ReadNexOp()
 {
 	u32 addr = ctx->pc;
-	if (!mmu_enabled() && (addr & 1))
+	// (in user mode code at H'80000000 and above is an address error too: SH7750 hardware manual, 5.6.2 (7))
+	if ((!mmu_enabled() && (addr & 1)) || (strict::on && (s32)addr < 0 && ctx->sr.MD == 0))
 	{
 		// address error
 		if (strict::on)
@@ -323,6 +343,9 @@ void Sh4Interpreter::ExecuteDelayslot_RTE()
 		u32 op = ReadNexOp();
 		// Now restore all SR bits
 		ctx->sr.setFull(ctx->ssr);
+		if (strict::on)
+			// the register bank as well: the slot's instruction already works on the new one (a console's answer, accucast exc_suite sc_rte_rb)
+			UpdateSR();
 		// And execute
 		ExecuteOpcode(op);
 	} catch (const SH4ThrownException&) {

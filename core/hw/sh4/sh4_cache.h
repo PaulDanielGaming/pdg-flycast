@@ -20,6 +20,7 @@
 #include <array>
 #include "types.h"
 #include "sh4_mem.h"
+#include "strict.h"
 #include "modules/mmu.h"
 #include "hw/sh4/sh4_if.h"
 #include "serialize.h"
@@ -755,17 +756,25 @@ extern Sh4OCache ocache;
 // A word read or written at an address that is not a multiple of its size is an address error: a console leaves the program for its exception handler.
 [[noreturn]] void addressError(u32 address, u32 size, bool write);
 
+// In user mode an access to H'80000000 and above is an address error, the store queues excepted unless MMUCR.SQMD is set
+// (SH7750 hardware manual, 3.3.1, 3.2 and 5.6.2 (6))
+static inline bool userDenied(u32 address) {
+	return (s32)address < 0 && p_sh4rcb->cntx.sr.MD == 0 && ((address >> 26) != 0x38 || CCN_MMUCR.SQMD == 1);
+}
+
 template<class T>
 T ReadCachedMem(u32 address)
 {
-	if (address & (sizeof(T) - 1)) addressError(address, sizeof(T), false);
+	if ((address & (sizeof(T) - 1)) || userDenied(address)) addressError(address, sizeof(T), false);
+	// A store queue reads as 0, also where it has just been written (a console's answer, accucast exc_suite sc_sq_readback; the manual gives no value)
+	if ((address >> 26) == 0x38 && strict::on) return 0;
 	return ocache.ReadMem<T>(address);
 }
 
 template<class T>
 void WriteCachedMem(u32 address, T data)
 {
-	if (address & (sizeof(T) - 1)) addressError(address, sizeof(T), true);
+	if ((address & (sizeof(T) - 1)) || userDenied(address)) addressError(address, sizeof(T), true);
 	ocache.WriteMem<T>(address, data);
 }
 

@@ -11,12 +11,33 @@
 #include "rendertime.h"
 #include "stdclass.h"
 #include <algorithm>
+#include <chrono>
 #include <array>
 #include <cmath>
 
 #ifdef TEST_AUTOMATION
 #include "input/gamepad_device.h"
 #endif
+
+// SPEEDLOG in the environment: every five seconds the machine's time against real time, on standard output
+static void speedLog()
+{
+	static const bool on = getenv("SPEEDLOG") != nullptr;
+	if (!on)
+		return;
+	static u64 clock0;
+	static double real0;
+	const double real = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+	const u64 clock = sh4_sched_now64();
+	if (real0 == 0 || clock < clock0) {
+		real0 = real; clock0 = clock;
+	}
+	else if (real - real0 >= 5) {
+		printf("SPEED %.3f\n", (clock - clock0) / 200000000.0 / (real - real0));
+		fflush(stdout);
+		real0 = real; clock0 = clock;
+	}
+}
 
 //SPG emulation; Scanline/Raster beam registers & interrupts
 
@@ -142,6 +163,7 @@ static int spg_line_sched(int tag, int cycles, int jitter, void *arg)
 		{
 			SPG_STATUS.vsync = 1;
 			readout.verticalBlank();
+			speedLog();
 		}
 
 		if (SPG_VBLANK.vbend == prv_cur_scanline)
