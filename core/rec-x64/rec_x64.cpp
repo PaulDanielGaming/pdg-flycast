@@ -872,6 +872,20 @@ private:
 			GenCall(strict::codeUncached);
 			return;
 		}
+		// With the instruction cache switched off this code is read over the bus as well
+		Xbyak::Label cacheOn, done;
+		{
+			CCN_CCR_type ice;
+			ice.reg_data = 0;
+			ice.ICE = 1;
+			mov(rax, (uintptr_t)&CCN_CCR);
+			test(dword[rax], ice.reg_data);
+			jnz(cacheOn);
+			mov(call_regs64[0], (uintptr_t)block);
+			GenCall(strict::codeUncached);
+			jmp(done, T_NEAR);
+			L(cacheOn);
+		}
 		u32 line = ~0u;
 		const auto& list = block->issueList;
 		for (size_t i = 0; i < list.size(); i++)
@@ -895,6 +909,7 @@ private:
 			GenCall(strict::codeMiss);
 			L(held);
 		}
+		L(done);
 	}
 
 	// Console timing on the recompiler: tells the bus's model how long before the clock counted up to this instruction issues

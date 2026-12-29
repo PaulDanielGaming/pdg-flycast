@@ -15,7 +15,7 @@ extern bool recompiled;
 // The recompiled code at a block's start, for a line of code the instruction cache does not hold. began, issue: clocks of the block already counted
 // that come after the line's fetch begins and after its first instruction issues
 void codeMiss(u32 address, u32 began, u32 issue);
-// The same for a block of code outside the cache (P2): each word is read over the bus
+// The same for a block of code outside the cache (P2, or the cache switched off): each word is read over the bus
 void codeUncached(const void *block);
 // An instruction that is illegal in a delay slot, by a console's answers
 bool illegalInSlot(u16 op);
