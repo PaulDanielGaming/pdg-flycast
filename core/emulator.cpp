@@ -546,7 +546,7 @@ void Emulator::init()
 Sh4Executor *Emulator::getSh4Executor()
 {
 #if FEAT_SHREC != DYNAREC_NONE
-	if (config::DynarecEnabled && !strict::on)
+	if (config::DynarecEnabled && !strict::exact)
 		return recompiler;
 	else
 #endif

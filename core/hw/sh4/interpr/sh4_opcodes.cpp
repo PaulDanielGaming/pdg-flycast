@@ -789,7 +789,7 @@ sh4op(i0000_nnnn_1100_0011)
 {
 	u32 n = GetN(op);
 	struct Allocate {
-		Allocate() { g_movca = strict::on; }
+		Allocate() { g_movca = strict::exact; }
 		// (also when the write raises an exception)
 		~Allocate() { g_movca = false; }
 	} allocate;
@@ -1123,7 +1123,7 @@ sh4op(i0000_0000_0011_1000)
 //ocbi @<REG_N>
 sh4op(i0000_nnnn_1001_0011)
 {
-	if (strict::on)
+	if (strict::exact)
 	{
 		// (in user mode: which of the two address errors each cache instruction gives is a console's answer, accucast hil/hw/exc_suite)
 		if (userDenied(ctx->r[GetN(op)])) addressError(ctx->r[GetN(op)], 4, true);
@@ -1134,7 +1134,7 @@ sh4op(i0000_nnnn_1001_0011)
 //ocbp @<REG_N>
 sh4op(i0000_nnnn_1010_0011)
 {
-	if (strict::on)
+	if (strict::exact)
 	{
 		if (userDenied(ctx->r[GetN(op)])) addressError(ctx->r[GetN(op)], 4, false);
 		ocache.WriteBack(ctx->r[GetN(op)], true, true);
@@ -1144,7 +1144,7 @@ sh4op(i0000_nnnn_1010_0011)
 //ocbwb @<REG_N>
 sh4op(i0000_nnnn_1011_0011)
 {
-	if (strict::on)
+	if (strict::exact)
 	{
 		if (userDenied(ctx->r[GetN(op)])) addressError(ctx->r[GetN(op)], 4, false);
 		ocache.WriteBack(ctx->r[GetN(op)], true, false);
@@ -1157,7 +1157,7 @@ sh4op(i0000_nnnn_1000_0011)
 	u32 n = GetN(op);
 	u32 Dest = ctx->r[n];
 
-	if (strict::on && userDenied(Dest))
+	if (strict::exact && userDenied(Dest))
 		addressError(Dest, 4, false);
 	if ((Dest >> 26) == 0x38) // Store Queue
 	{
@@ -1168,7 +1168,7 @@ sh4op(i0000_nnnn_1000_0011)
 		}
 		ctx->doSqWrite(Dest, ctx);
 	}
-	else if (strict::on)
+	else if (strict::exact)
 	{
 		ocache.Prefetch(Dest);
 	}

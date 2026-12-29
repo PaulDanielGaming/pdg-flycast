@@ -308,6 +308,7 @@ u8* GetMemPtr(u32 addr, u32 size)
 }
 
 bool strict::on;
+bool strict::exact;
 
 void addressError(u32 address, u32 size, bool write)
 {
@@ -322,9 +323,11 @@ void strict::update()
 {
 	const bool wasOn = on;
 	on = config::StrictTiming;
+	static const bool recompiled = getenv("RECTIME") != nullptr && atoi(getenv("RECTIME")) != 0;
+	exact = on && !(recompiled && config::DynarecEnabled);
 	static const bool model = getenv("BUS") == nullptr || atoi(getenv("BUS")) != 0;
 	bus.init(&p_sh4rcb->cntx);
-	bus.on = on && model;
+	bus.on = exact && model;
 	if (bus.on && !wasOn)
 		bus.restart();
 	readout.update();
@@ -334,15 +337,15 @@ void SetMemoryHandlers()
 {
 	static bool cachesInUse;
 
-	if (cachesInUse && !strict::on)
+	if (cachesInUse && !strict::exact)
 	{
 		// Console timing has been switched off: main memory gets what the caches hold
 		ocache.WriteBackAll();
 		icache.Invalidate();
 	}
 
-	cachesInUse = strict::on;
-	if (strict::on)
+	cachesInUse = strict::exact;
+	if (strict::exact)
 	{
 		IReadMem16 = &IReadCachedMem;
 		ReadMem8 = &ReadCachedMem<u8>;

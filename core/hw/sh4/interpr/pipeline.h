@@ -213,6 +213,29 @@ public:
 		return enter(std::max(c + 6, accessAt + 11 - (accessSecond ? 1 : 0)));
 	}
 
+	// ---- a block of code by the rules alone, for the recompiler: everything in the caches, no wait on the bus
+
+	void blockBegin()
+	{
+		cyc = 0;
+		clear();
+		inSlot = false;
+		blockEnd = 0;
+	}
+	// One instruction of the block, in order (a delay slot after its branch)
+	void blockOp(u16 code, u32 pc, u32 fpscr)
+	{
+		const Shape& s = shape(code, fpscr);
+		place(s, pc, true);
+		results(s);
+		redirected = false;
+		// a branch that is always taken: its target issues no sooner than this
+		if (s.kind != Plain && s.kind != Skip && s.always)
+			blockEnd = cyc + s.redirect;
+	}
+	// Clocks from the block's first instruction to the first one after it
+	u32 blockClocks() const { return (u32)std::max<s64>(std::max(next, blockEnd) - 1, 1); }
+
 private:
 	s64 clock() const { return cyc + held; }
 	bool toTarget() const { return redirected && !inSlot; }
@@ -778,6 +801,7 @@ private:
 
 	std::unique_ptr<Shape[]> shapes;
 	const Shape *last = nullptr;
+	s64 blockEnd = 0;
 	s64 cyc = 1000;						// the clock of the last issue
 	s64 next = 1001;					// the first the next can be in
 	s64 held = 0;						// clocks the bus has held the pipeline

@@ -117,7 +117,7 @@ void Sh4Interpreter::execute(u16 op)
 
 void Sh4Interpreter::ExecuteOpcode(u16 op)
 {
-	if (strict::on)
+	if (strict::exact)
 		execute<true>(op);
 	else
 		execute<false>(op);
@@ -125,17 +125,17 @@ void Sh4Interpreter::ExecuteOpcode(u16 op)
 
 void Sh4Interpreter::setRatio()
 {
-	sh4cycles.setRatio(strict::on ? 1 : CPU_RATIO);
+	sh4cycles.setRatio(strict::exact ? 1 : CPU_RATIO);
 }
 
 u16 Sh4Interpreter::ReadNexOp()
 {
 	u32 addr = ctx->pc;
 	// (in user mode code at H'80000000 and above is an address error too: SH7750 hardware manual, 5.6.2 (7))
-	if ((!mmu_enabled() && (addr & 1)) || (strict::on && (s32)addr < 0 && ctx->sr.MD == 0))
+	if ((!mmu_enabled() && (addr & 1)) || (strict::exact && (s32)addr < 0 && ctx->sr.MD == 0))
 	{
 		// address error
-		if (strict::on)
+		if (strict::exact)
 			CCN_TEA = addr;
 		throw SH4ThrownException(addr, Sh4Ex_AddressErrorRead);
 	}
@@ -239,7 +239,7 @@ void Sh4Interpreter::Run()
 	ctx->restoreHostRoundingMode();
 	setRatio();
 
-	if (strict::on)
+	if (strict::exact)
 		runLoop<true>();
 	else
 		runLoop<false>();
@@ -266,13 +266,13 @@ void Sh4Interpreter::Step()
 
 	ctx->restoreHostRoundingMode();
 	try {
-		if (strict::on)
+		if (strict::exact)
 			pipeline.fetch(ctx->pc, icache.holds(ctx->pc));
 		u32 op = ReadNexOp();
 		ExecuteOpcode(op);
 	} catch (const SH4ThrownException& ex) {
 		Do_Exception(ex.epc, ex.expEvn);
-		if (strict::on)
+		if (strict::exact)
 			pass(pipeline.exception(ex.expEvn == Sh4Ex_AddressErrorRead || ex.expEvn == Sh4Ex_AddressErrorWrite));
 		else
 			// an exception requires the instruction pipeline to drain, so approx 5 cycles
@@ -330,10 +330,10 @@ bool Sh4Interpreter::IsCpuRunning()
 void Sh4Interpreter::ExecuteDelayslot()
 {
 	try {
-		if (strict::on)
+		if (strict::exact)
 			pipeline.fetch(ctx->pc, icache.holds(ctx->pc));
 		u32 op = ReadNexOp();
-		if (strict::on)
+		if (strict::exact)
 		{
 			slotAt = ~0u;
 			if (illegalInSlot(op))
@@ -358,12 +358,12 @@ void Sh4Interpreter::ExecuteDelayslot_RTE()
 		// the MD bit is accessed after modification.
 		// The other bits—S, T, M, Q, FD, BL, and RB—after modification are used for delay slot
 		// instruction execution. The STC and STC.L SR instructions access all SR bits after modification.
-		if (strict::on)
+		if (strict::exact)
 			pipeline.fetch(ctx->pc, icache.holds(ctx->pc));
 		u32 op = ReadNexOp();
 		// Now restore all SR bits
 		ctx->sr.setFull(ctx->ssr);
-		if (strict::on)
+		if (strict::exact)
 			// the register bank as well: the slot's instruction already works on the new one (a console's answer, accucast exc_suite sc_rte_rb)
 			UpdateSR();
 		// And execute

@@ -777,7 +777,7 @@ T ReadCachedMem(u32 address)
 {
 	if ((address & (sizeof(T) - 1)) || userDenied(address)) addressError(address, sizeof(T), false);
 	// A store queue reads as 0, also where it has just been written (a console's answer, accucast exc_suite sc_sq_readback; the manual gives no value)
-	if ((address >> 26) == 0x38 && strict::on) return 0;
+	if ((address >> 26) == 0x38 && strict::exact) return 0;
 	return ocache.ReadMem<T>(address);
 }
 

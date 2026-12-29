@@ -18,6 +18,11 @@
 #include "hw/sh4/modules/mmu.h"
 #include "decoder_opcodes.h"
 #include "cfg/option.h"
+#include "hw/sh4/strict.h"
+#include "hw/sh4/interpr/pipeline.h"
+
+// Console timing on the recompiler: a block's clocks by the pipeline's rules
+static Pipeline blockPipeline;
 
 #define BLOCK_MAX_SH_OPS_SOFT 500
 #define BLOCK_MAX_SH_OPS_HARD 511
@@ -949,6 +954,9 @@ static void state_Setup(u32 rpc,fpscr_t fpu_cfg)
 void dec_updateBlockCycles(RuntimeBlockInfo *block, u16 op)
 {
 	block->guest_cycles += cycleCounter.countCycles(op);
+	if (strict::on)
+		// (called once for each instruction in the order they are carried out; a nop in a delay slot leaves the pc one behind, which only the rule for the end of a 1 KB page looks at)
+		blockPipeline.blockOp(op, state.cpu.rpc, p_sh4rcb->cntx.fpscr.full);
 }
 
 bool dec_DecodeBlock(RuntimeBlockInfo* rbi,u32 max_cycles)
@@ -958,6 +966,8 @@ bool dec_DecodeBlock(RuntimeBlockInfo* rbi,u32 max_cycles)
 	
 	blk->guest_opcodes = 0;
 	cycleCounter.reset();
+	if (strict::on)
+		blockPipeline.blockBegin();
 	// If full MMU, don't allow the block to extend past the end of the current 4K page
 	u32 max_pc = mmu_enabled() ? ((state.cpu.rpc >> 12) + 1) << 12 : 0xFFFFFFFF;
 	
@@ -1061,7 +1071,10 @@ _end:
 
 	verify(blk->oplist.size() <= BLOCK_MAX_SH_OPS_HARD);
 	
-	blk->guest_cycles = std::round(blk->guest_cycles * 200.f / std::max(1.f, (float)config::Sh4Clock));
+	if (strict::on)
+		blk->guest_cycles = blockPipeline.blockClocks();
+	else
+		blk->guest_cycles = std::round(blk->guest_cycles * 200.f / std::max(1.f, (float)config::Sh4Clock));
 
 	//make sure we don't use wayy-too-few cycles
 	blk->guest_cycles = std::max(1U, blk->guest_cycles);
