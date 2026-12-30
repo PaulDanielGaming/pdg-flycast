@@ -888,6 +888,12 @@ private:
 			GenCall(strict::codeUncached);
 			jmp(done, T_NEAR);
 			L(cacheOn);
+			Xbyak::Label stopped;
+			mov(rax, (uintptr_t)&strict::codeRunning);
+			cmp(byte[rax], 0);
+			je(stopped);
+			GenCall(strict::codeCached);
+			L(stopped);
 		}
 		u32 line = ~0u;
 		const auto& list = block->issueList;

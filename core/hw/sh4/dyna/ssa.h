@@ -25,6 +25,7 @@
 #include "types.h"
 #include "shil.h"
 #include "blockmanager.h"
+#include "hw/sh4/strict.h"
 
 class SSAOptimizer
 {
@@ -152,7 +153,9 @@ private:
 
 	void SingleBranchTargetPass()
 	{
-		if (block->read_only)
+		// Console timing on the recompiler: a branch to another branch is carried out as the two branches it is, each with its own
+		// clocks and its own code fetch
+		if (block->read_only && !strict::recompiled)
 		{
 			bool updateCycles = !skipSingleBranchTarget(block->BranchBlock, true);
 			skipSingleBranchTarget(block->NextBlock, updateCycles);

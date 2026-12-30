@@ -874,6 +874,14 @@ static bool dec_generic(u32 op)
 					{
 						u16 op = IReadMem16(state.cpu.rpc + i * 2);
 						blk->guest_cycles += cycleCounter.countCycles(op);
+						// (console timing on the recompiler: the instructions of the division taken together count as well)
+						if (strict::recompiled)
+						{
+							const u32 at = state.cpu.rpc + i * 2;
+							blockPipeline.blockOp(op, at, p_sh4rcb->cntx.fpscr.full);
+							blk->issueClock[at - blk->vaddr] = (u16)blockPipeline.blockAt();
+							blk->issueList.emplace_back(at, (u16)blockPipeline.blockAt());
+						}
 					}
 					//skip the aggregated opcodes
 					state.cpu.rpc += 128;
@@ -910,6 +918,14 @@ static bool dec_generic(u32 op)
 					{
 						u16 op = IReadMem16(state.cpu.rpc + i * 2);
 						blk->guest_cycles += cycleCounter.countCycles(op);
+						// (console timing on the recompiler: the instructions of the division taken together count as well)
+						if (strict::recompiled)
+						{
+							const u32 at = state.cpu.rpc + i * 2;
+							blockPipeline.blockOp(op, at, p_sh4rcb->cntx.fpscr.full);
+							blk->issueClock[at - blk->vaddr] = (u16)blockPipeline.blockAt();
+							blk->issueList.emplace_back(at, (u16)blockPipeline.blockAt());
+						}
 					}
 					//skip the aggregated opcodes
 					state.cpu.rpc += 128;

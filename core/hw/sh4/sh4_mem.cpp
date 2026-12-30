@@ -385,26 +385,39 @@ void strict::codeMiss(u32 address, u32 began, u32 issue)
 		p_sh4rcb->cntx.cycle_counter -= (int)(data + 1 - (now - (s64)issue));
 }
 
+// Code read without the instruction cache (P2, or the cache switched off). The words come over the bus one at a time and the bus reads
+// on behind the word in use. That goes on from one block to the next: a block that follows another at once finds the words read ahead
+// still on the bus, and its own first word waits for them when it is the target of a branch.
+static s64 codeEndClock = -1;	// the clock at which the last block of such code ended
+static u32 codeEndAddr;			// the instruction after it
+static bool codeEndFalls;		// it ended in a conditional branch, which falls through to that instruction when not taken
+static s64 codeFromClock;
+static u32 codeFromWord;
+
 void strict::codeUncached(const void *blockInfo)
 {
 	const RuntimeBlockInfo& block = *(const RuntimeBlockInfo *)blockInfo;
 	const s64 start = (s64)bus.now() - block.guest_cycles;
+	const bool follows = codeEndClock >= 0 && start >= codeEndClock && start <= codeEndClock + 4;
+	if (!follows)
+		bus.fetchCached();
+	const bool sequel = follows && codeEndFalls && block.vaddr == codeEndAddr;
 	s64 shift = 0;
-	s64 fromClock = start - 1;
-	u32 fromWord = block.vaddr & ~3;
+	s64 fromClock = sequel ? codeFromClock : start - 1;
+	u32 fromWord = sequel ? codeFromWord : block.vaddr & ~3;
 	const auto& list = block.issueList;
 	for (size_t i = 0; i < list.size(); i++)
 	{
 		const s64 issue = start + list[i].second + shift;
 		s64 began = issue - 1;
-		if (i != 0)
+		if (i != 0 || sequel)
 		{
 			// the fetch is five instructions ahead of the issue and reads on from the word it has
 			const s64 room = i >= 5 ? start + list[i - 5].second + shift + 1 : start;
 			const s64 reach = fromClock + (s64)((list[i].first - fromWord) / 4);
 			began = std::min(std::max(reach, room), issue - 1);
 		}
-		bus.setFetch(began, issue, i == 0);
+		bus.setFetch(began, issue, i == 0 && !sequel);
 		bus.fetchWord(list[i].first & 0x1fffffff);
 		s64 data;
 		bool uncached;
@@ -416,8 +429,22 @@ void strict::codeUncached(const void *blockInfo)
 			fromWord = list[i].first & ~3;
 		}
 	}
-	bus.fetchCached();
 	p_sh4rcb->cntx.cycle_counter -= (int)shift;
+	codeEndClock = start + block.guest_cycles + shift;
+	codeEndAddr = block.vaddr + block.sh4_code_size;
+	codeEndFalls = block.BlockType == BET_Cond_0 || block.BlockType == BET_Cond_1;
+	codeFromClock = fromClock;
+	codeFromWord = fromWord;
+	codeRunning = true;
+}
+
+bool strict::codeRunning;
+
+void strict::codeCached()
+{
+	bus.fetchCached();
+	codeEndClock = -1;
+	codeRunning = false;
 }
 
 u8 strict::read8(u32 address) { try { return trialRead<u8>(address); } catch (const SH4ThrownException& ex) { trialRaise(ex); } }

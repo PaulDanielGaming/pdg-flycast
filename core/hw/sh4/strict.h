@@ -17,6 +17,9 @@ extern bool recompiled;
 void codeMiss(u32 address, u32 began, u32 issue);
 // The same for a block of code outside the cache (P2, or the cache switched off): each word is read over the bus
 void codeUncached(const void *block);
+// Code from the instruction cache follows code read without it: the bus stops reading ahead
+void codeCached();
+extern bool codeRunning;
 // An instruction that is illegal in a delay slot, by a console's answers
 bool illegalInSlot(u16 op);
 // An instruction that is illegal in user mode
