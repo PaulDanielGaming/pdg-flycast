@@ -35,6 +35,8 @@ struct RuntimeBlockInfo
 	u32 guest_opcodes;
 	u32 host_opcodes;	// set by host code generator, optional
 	bool has_fpu_op;
+	bool fpu_unchecked;	// console timing: it has FPU instructions and was made without the checks for FPU exceptions
+	bool has_privileged;	// console timing: it has an instruction that is illegal in user mode
 	bool temp_block;
 	u32 blockcheck_failures;
 

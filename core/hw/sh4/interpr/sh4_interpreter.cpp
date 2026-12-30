@@ -44,6 +44,28 @@ bool strict::illegalInSlot(u16 op)
 
 // LDC, STC, RTE, LDTLB and SLEEP are privileged, the forms of LDC and STC for GBR excepted: in user mode they are illegal instructions
 // (SH7750 hardware manual, 5.6.2 (9) and (10))
+bool strict::fpuChecked(u16 op)
+{
+	if ((op >> 12) != 15)
+		return false;
+	const int m = (op >> 4) & 15;
+	switch (op & 15)
+	{
+	case 0: case 1: case 2: case 3: case 4: case 5: case 14:
+		return true;
+	case 13:
+		return m == 2 || m == 3 || m == 6 || m == 7 || m == 10 || m == 11 || m == 14 || m == 15;
+	default:
+		return false;
+	}
+}
+
+void strict::fpuCheck(Sh4Context *ctx, u32 op)
+{
+	if (fpexc::check(ctx, (u16)op))
+		throw SH4ThrownException(0, Sh4Ex_FpuError);
+}
+
 bool strict::privileged(u16 op)
 {
 	const int low = op & 0xff, l = op & 15, m = (op >> 4) & 15;

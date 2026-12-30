@@ -1066,6 +1066,26 @@ bool dec_DecodeBlock(RuntimeBlockInfo* rbi,u32 max_cycles)
 						return false;
 					}
 
+					// Console timing on the recompiler: an FPU instruction with the FPU disabled raises its exception where it stands,
+					// in a delay slot after the branch's own effect on PR
+					if (strict::recompiled && Sh4cntx.sr.FD == 1 && !state.cpu.is_delayslot
+							&& (OpDesc[op]->IsFloatingPoint() || (hasDelaySlot(op) && OpDesc[IReadMem16(state.cpu.rpc + 2)]->IsFloatingPoint())))
+					{
+						if (blk->guest_opcodes != 0)
+						{
+							dec_End(state.cpu.rpc, BET_StaticJump, false);
+							break;
+						}
+						const bool slot = !OpDesc[op]->IsFloatingPoint();
+						if (slot && ((op & 0xf000) == 0xb000 || (op & 0xf0ff) == 0x0003 || (op & 0xf0ff) == 0x400b))
+							Sh4cntx.pr = state.cpu.rpc + 4;
+						Do_Exception(state.cpu.rpc, slot ? Sh4Ex_SlotFpuDisabled : Sh4Ex_FpuDisabled);
+						Sh4cntx.cycle_counter -= 6;
+						return false;
+					}
+					if (strict::recompiled && strict::privileged(op))
+						blk->has_privileged = true;
+
 					blk->guest_opcodes++;
 					dec_updateBlockCycles(blk, op);
 
@@ -1083,6 +1103,20 @@ bool dec_DecodeBlock(RuntimeBlockInfo* rbi,u32 max_cycles)
 
 					if (state.cpu.is_delayslot && OpDesc[op]->SetPC())
 						throw FlycastException("Fatal: SH4 branch instruction in delay slot");
+					// Console timing on the recompiler: the check for FPU exceptions goes before the instruction
+					if (strict::recompiled && strict::fpuChecked(op) && !strict::fpuChecks(blk->fpu_cfg.full))
+						blk->fpu_unchecked = true;
+					else if (strict::recompiled && strict::fpuChecked(op))
+					{
+						shil_opcode check;
+						check.op = shop_ifb;
+						check.rs1 = shil_param(2);
+						check.rs2 = shil_param(state.cpu.rpc + 2);
+						check.rs3 = shil_param(op);
+						check.guest_offs = state.cpu.rpc - blk->vaddr;
+						check.delay_slot = state.cpu.is_delayslot;
+						blk->oplist.push_back(check);
+					}
 					if (!OpDesc[op]->rec_oph)
 					{
 						if (!dec_generic(op))

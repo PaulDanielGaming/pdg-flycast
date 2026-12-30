@@ -1128,7 +1128,7 @@ sh4op(i0000_nnnn_1001_0011)
 	if (strict::on)
 	{
 		// (in user mode: which of the two address errors each cache instruction gives is a console's answer, accucast hil/hw/exc_suite)
-		if (strict::exact && userDenied(ctx->r[GetN(op)])) addressError(ctx->r[GetN(op)], 4, true);
+		if (userDenied(ctx->r[GetN(op)])) addressError(ctx->r[GetN(op)], 4, true);
 		if (strict::recompiled) bus.beginBefore(strict::ahead);
 		ocache.WriteBack(ctx->r[GetN(op)], false, true);
 	}
@@ -1139,7 +1139,7 @@ sh4op(i0000_nnnn_1010_0011)
 {
 	if (strict::on)
 	{
-		if (strict::exact && userDenied(ctx->r[GetN(op)])) addressError(ctx->r[GetN(op)], 4, false);
+		if (userDenied(ctx->r[GetN(op)])) addressError(ctx->r[GetN(op)], 4, false);
 		if (strict::recompiled) bus.beginBefore(strict::ahead);
 		ocache.WriteBack(ctx->r[GetN(op)], true, true);
 	}
@@ -1150,7 +1150,7 @@ sh4op(i0000_nnnn_1011_0011)
 {
 	if (strict::on)
 	{
-		if (strict::exact && userDenied(ctx->r[GetN(op)])) addressError(ctx->r[GetN(op)], 4, false);
+		if (userDenied(ctx->r[GetN(op)])) addressError(ctx->r[GetN(op)], 4, false);
 		if (strict::recompiled) bus.beginBefore(strict::ahead);
 		ocache.WriteBack(ctx->r[GetN(op)], true, false);
 	}
@@ -1162,7 +1162,7 @@ sh4op(i0000_nnnn_1000_0011)
 	u32 n = GetN(op);
 	u32 Dest = ctx->r[n];
 
-	if (strict::exact && userDenied(Dest))
+	if (strict::on && userDenied(Dest))
 		addressError(Dest, 4, false);
 	if (strict::recompiled)
 		bus.beginBefore(strict::ahead);

@@ -24,6 +24,14 @@ extern bool codeRunning;
 bool illegalInSlot(u16 op);
 // An instruction that is illegal in user mode
 bool privileged(u16 op);
+// Console timing on the recompiler, FPU exceptions. A block made while FPSCR has an enable bit set, or DN = 0 (where a denormalized operand
+// is an FPU error), carries the check before each FPU instruction that has one: fpuCheck, as the interpreter's (interpr/fpexc.h). With
+// neither, no FPU instruction can trap, the block is made without the checks and FPSCR's cause and flag fields are left as they are; such a
+// block looks at FPSCR when it is entered and is made again with the checks if they are wanted by then. fpuChecked tells which instructions
+// have a check, fpuChecks whether this FPSCR wants them
+static inline bool fpuChecks(u32 fpscr) { return (fpscr & 0xf80) != 0 || (fpscr & 0x40000) == 0; }
+bool fpuChecked(u16 op);
+void fpuCheck(struct Sh4Context *ctx, u32 op);
 // The pc of the access under way in recompiled code, odd (one less) in a delay slot; and where the recompiler takes up again after an exception
 extern u32 accessPc;
 extern void (*resume)();

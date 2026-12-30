@@ -20,6 +20,7 @@
 #include "types.h"
 #include "hw/sh4/dyna/ngen.h"
 #include "hw/sh4/sh4_rom.h"
+#include "hw/sh4/strict.h"
 
 #include <xbyak/xbyak.h>
 #include <xbyak/xbyak_util.h>
@@ -64,6 +65,19 @@ protected:
 		}
 		else
 			(this->*natop)(rd, mapRegister(*rs2));
+	}
+
+	// Console timing on the recompiler: a result that is not a number is the SH4's own (sh4_core.h, fixNaN)
+	void fixNaN(const Xbyak::Xmm& rd)
+	{
+		if (!strict::recompiled)
+			return;
+		Xbyak::Label number;
+		ucomiss(rd, rd);
+		jnp(number);
+		mov(eax, 0x7fbfffff);
+		movd(rd, eax);
+		L(number);
 	}
 
 	void genBinaryFOp(const shil_opcode &op, BinaryFOp natop)
@@ -480,15 +494,19 @@ protected:
 
 		case shop_fadd:
 			genBinaryFOp(op, &BaseXbyakRec::addss);
+			fixNaN(mapXRegister(op.rd));
 			break;
 		case shop_fsub:
 			genBinaryFOp(op, &BaseXbyakRec::subss);
+			fixNaN(mapXRegister(op.rd));
 			break;
 		case shop_fmul:
 			genBinaryFOp(op, &BaseXbyakRec::mulss);
+			fixNaN(mapXRegister(op.rd));
 			break;
 		case shop_fdiv:
 			genBinaryFOp(op, &BaseXbyakRec::divss);
+			fixNaN(mapXRegister(op.rd));
 			break;
 
 		case shop_fabs:
@@ -504,6 +522,7 @@ protected:
 
 		case shop_fsqrt:
 			sqrtss(mapXRegister(op.rd), mapXRegister(op.rs1));
+			fixNaN(mapXRegister(op.rd));
 			break;
 
 		case shop_fmac:
@@ -550,6 +569,7 @@ protected:
 				movss(mapXRegister(op.rd), dword[&one]);
 			}
 			divss(mapXRegister(op.rd), xmm0);
+			fixNaN(mapXRegister(op.rd));
 			break;
 
 		case shop_fsetgt:

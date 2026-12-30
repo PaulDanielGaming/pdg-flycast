@@ -322,6 +322,8 @@ void strict::exceptionClock(bool slow)
 {
 	p_sh4rcb->cntx.cycle_counter += (int)strict::ahead - (slow ? 8 : 6);
 	strict::ahead = 0;
+	// (a tas.b that raised it has the bus no longer: the accesses that follow begin anew)
+	bus.unlock();
 }
 
 [[noreturn]] static void trialRaise(const SH4ThrownException& ex)
@@ -351,6 +353,9 @@ static T trialRead(u32 address)
 		return addrspace::readt<T>(address);
 	if ((address & (sizeof(T) - 1)) != 0 || userDenied(address))
 		trialAddressError(address, false);
+	// (a store queue reads as 0: sh4_cache.h, ReadCachedMem)
+	if ((address >> 26) == 0x38)
+		return 0;
 	if (!bus.hasLock())
 		bus.beginBefore(strict::ahead);
 	return ocache.ReadMem<T>(address);

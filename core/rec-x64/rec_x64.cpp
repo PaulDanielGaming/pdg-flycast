@@ -135,6 +135,41 @@ public:
 		current_opid = -1;
 
 		CheckBlock(force_checks, block);
+		// Console timing: the block stands for this pc only as it was made (driver.cpp, rdv_BlockCheckFail)
+		if (strict::recompiled && !mmu_enabled())
+		{
+			const void *fail = reinterpret_cast<const void*>(&ngen_blockcheckfail);
+			mov(call_regs[0], block->addr);
+			// the same memory is seen at several addresses, and PR, a constant's address and the way the code is fetched go by the address
+			mov(rax, (uintptr_t)&sh4ctx.pc);
+			cmp(dword[rax], block->vaddr);
+			jne(fail);
+			if ((s32)block->vaddr < 0 || block->has_privileged || block->has_fpu_op)
+			{
+				// user mode at H'80000000 and above or with a privileged instruction; the FPU disabled
+				mov(rax, (uintptr_t)&sh4ctx.sr.status);
+				mov(eax, dword[rax]);
+				if ((s32)block->vaddr < 0 || block->has_privileged)
+				{
+					test(eax, 0x40000000);
+					jz(fail);
+				}
+				if (block->has_fpu_op)
+				{
+					test(eax, 0x8000);
+					jnz(fail);
+				}
+			}
+			if (block->fpu_unchecked)
+			{
+				// FPSCR wants the checks for FPU exceptions (an enable bit, or DN = 0)
+				mov(rax, (uintptr_t)&sh4ctx.fpscr);
+				mov(eax, dword[rax]);
+				and_(eax, 0x40f80);
+				cmp(eax, 0x40000);
+				jne(fail);
+			}
+		}
 
 		sub(rsp, STACK_ALIGN);
 
@@ -169,11 +204,12 @@ public:
 				// (console timing on the recompiler: the interpreter's function can raise an exception, as with the MMU)
 				if (mmu_enabled() || strict::recompiled)
 				{
-					mov(call_regs64[2], reinterpret_cast<uintptr_t>(*OpDesc[op.rs3._imm]->oph));	// op handler
+					// (rs1 2: the check for FPU exceptions that goes before the instruction)
+					mov(call_regs64[2], op.rs1._imm == 2 ? reinterpret_cast<uintptr_t>(strict::fpuCheck) : reinterpret_cast<uintptr_t>(*OpDesc[op.rs3._imm]->oph));	// op handler
 					mov(call_regs[3], block->vaddr + op.guest_offs - (op.delay_slot ? 1 : 0));	// pc
 				}
 
-				if (op.rs1._imm)
+				if (op.rs1._imm == 1)
 				{
 					mov(rax, (size_t)&sh4ctx.pc);
 					mov(dword[rax], op.rs2._imm);
@@ -466,6 +502,7 @@ public:
 						mulss(xmm0, rs3);
 						addss(rd, xmm0);
 					}
+					fixNaN(rd);
 				}
 				break;
 #endif

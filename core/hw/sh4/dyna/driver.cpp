@@ -1,3 +1,5 @@
+#include "hw/sh4/sh4_mmr.h"
+#include "hw/sh4/strict.h"
 #include "types.h"
 #include <unordered_set>
 
@@ -112,12 +114,16 @@ bool RuntimeBlockInfo::Setup(u32 rpc,fpscr_t rfpu_cfg)
 	NextBlock = NullAddress;
 	BlockType = BET_SCL_Intr;
 	has_fpu_op = false;
+	fpu_unchecked = false;
+	has_privileged = false;
 	temp_block = false;
 	
 	vaddr = rpc;
 	if (vaddr & 1)
 	{
 		// read address error
+		if (strict::recompiled)
+			CCN_TEA = vaddr;
 		Do_Exception(vaddr, Sh4Ex_AddressErrorRead);
 		return false;
 	}
@@ -231,6 +237,34 @@ DynarecCodeEntryPtr DYNACALL rdv_BlockCheckFail(u32 addr)
 					DEBUG_LOG(DYNAREC, "rdv_BlockCheckFail SMC hotspot @ %08x fails %d", addr, blockcheck_failures);
 			}
 			bm_DiscardBlock(block.get());
+		}
+	}
+	else if (strict::recompiled)
+	{
+		// Console timing. The block found for this pc does not stand for it as things are now (rec_x64.cpp, CheckBlock); the pc is in Sh4cntx.
+		// Code at H'80000000 and above in user mode is an address error (SH7750 hardware manual, 5.6.2 (7)). A block made at another address
+		// that shares this memory, or without the checks for FPU exceptions that FPSCR now wants, or with the FPU on and now run with it
+		// disabled, or in privileged mode with an instruction that is illegal in user mode, is made again; only that block.
+		// Anything else is code that has changed.
+		const u32 pc = Sh4cntx.pc;
+		RuntimeBlockInfoPtr block = bm_GetBlock(addr);
+		if ((pc & 1) != 0 || ((s32)pc < 0 && Sh4cntx.sr.MD == 0))
+		{
+			// (an odd pc is an address error as well)
+			CCN_TEA = pc;
+			Do_Exception(pc, Sh4Ex_AddressErrorRead);
+			strict::exceptionClock(true);
+			return nullptr;
+		}
+		if (block && (block->vaddr != pc
+				|| (block->fpu_unchecked && strict::fpuChecks(Sh4cntx.fpscr.full))
+				|| (block->has_fpu_op && Sh4cntx.sr.FD == 1)
+				|| (block->has_privileged && Sh4cntx.sr.MD == 0)))
+			bm_DiscardBlock(block.get());
+		else
+		{
+			Sh4cntx.pc = addr;
+			Sh4Recompiler::Instance->ResetCache();
 		}
 	}
 	else
