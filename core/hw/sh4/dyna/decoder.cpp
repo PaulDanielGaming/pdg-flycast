@@ -21,6 +21,11 @@
 #include "hw/sh4/strict.h"
 #include "hw/sh4/interpr/pipeline.h"
 
+// Console timing on the recompiler: a block is made from what the instruction cache holds, where it holds the line (strict.h, codeWord)
+static inline u16 codeRead16(u32 address) {
+	return strict::recompiled ? strict::codeWord(address) : IReadMem16(address);
+}
+
 // Console timing on the recompiler: a block's clocks by the pipeline's rules
 static Pipeline blockPipeline;
 
@@ -594,7 +599,7 @@ static u32 MatchDiv32(u32 pc , Sh4RegType &reg1,Sh4RegType &reg2 , Sh4RegType &r
 	u32 match=1;
 	for (int i=0;i<32;i++)
 	{
-		u16 opcode=IReadMem16(v_pc);
+		u16 opcode=codeRead16(v_pc);
 		v_pc+=2;
 		if ((opcode&MASK_N)==ROTCL_KEY)
 		{
@@ -610,7 +615,7 @@ static u32 MatchDiv32(u32 pc , Sh4RegType &reg1,Sh4RegType &reg2 , Sh4RegType &r
 			break;
 		}
 		
-		opcode=IReadMem16(v_pc);
+		opcode=codeRead16(v_pc);
 		v_pc+=2;
 		if ((opcode&MASK_N_M)==DIV1_KEY)
 		{
@@ -872,7 +877,7 @@ static bool dec_generic(u32 op)
 					
 					for (int i = 1; i <= 64; i++)
 					{
-						u16 op = IReadMem16(state.cpu.rpc + i * 2);
+						u16 op = codeRead16(state.cpu.rpc + i * 2);
 						blk->guest_cycles += cycleCounter.countCycles(op);
 						// (console timing on the recompiler: the instructions of the division taken together count as well)
 						if (strict::recompiled)
@@ -916,7 +921,7 @@ static bool dec_generic(u32 op)
 
 					for (int i = 1; i <= 64; i++)
 					{
-						u16 op = IReadMem16(state.cpu.rpc + i * 2);
+						u16 op = codeRead16(state.cpu.rpc + i * 2);
 						blk->guest_cycles += cycleCounter.countCycles(op);
 						// (console timing on the recompiler: the instructions of the division taken together count as well)
 						if (strict::recompiled)
@@ -1033,12 +1038,12 @@ bool dec_DecodeBlock(RuntimeBlockInfo* rbi,u32 max_cycles)
 				}
 				else
 				{
-					u32 op = IReadMem16(state.cpu.rpc);
+					u32 op = codeRead16(state.cpu.rpc);
 
 					// Console timing on the recompiler: a branch whose delay slot holds an instruction that is illegal there. It gets a block
 					// of its own, and when that block is asked for the exception is raised, after the branch's own effect on PR
 					// (or an instruction this recompiler takes for one that sets the pc, such as a code that is no instruction)
-					if (strict::recompiled && !state.cpu.is_delayslot && hasDelaySlot(op) && slotRaises(IReadMem16(state.cpu.rpc + 2)))
+					if (strict::recompiled && !state.cpu.is_delayslot && hasDelaySlot(op) && slotRaises(codeRead16(state.cpu.rpc + 2)))
 					{
 						if (blk->guest_opcodes != 0)
 						{
@@ -1069,7 +1074,7 @@ bool dec_DecodeBlock(RuntimeBlockInfo* rbi,u32 max_cycles)
 					// Console timing on the recompiler: an FPU instruction with the FPU disabled raises its exception where it stands,
 					// in a delay slot after the branch's own effect on PR
 					if (strict::recompiled && Sh4cntx.sr.FD == 1 && !state.cpu.is_delayslot
-							&& (OpDesc[op]->IsFloatingPoint() || (hasDelaySlot(op) && OpDesc[IReadMem16(state.cpu.rpc + 2)]->IsFloatingPoint())))
+							&& (OpDesc[op]->IsFloatingPoint() || (hasDelaySlot(op) && OpDesc[codeRead16(state.cpu.rpc + 2)]->IsFloatingPoint())))
 					{
 						if (blk->guest_opcodes != 0)
 						{
@@ -1168,10 +1173,10 @@ bool dec_DecodeBlock(RuntimeBlockInfo* rbi,u32 max_cycles)
 				if ((state.JumpAddr >> 12) == (blk->vaddr >> 12)
 						|| (state.JumpAddr >> 12) == ((blk->vaddr + (blk->guest_opcodes - 1) * 2) >> 12))
 				{
-					u32 op = IReadMem16(state.JumpAddr);
+					u32 op = codeRead16(state.JumpAddr);
 					if (op == 0x000B)	// rts
 					{
-						u16 delayOp = IReadMem16(state.JumpAddr + 2);
+						u16 delayOp = codeRead16(state.JumpAddr + 2);
 						if (delayOp == 0x0000 || delayOp == 0x0009)	// nop
 						{
 							state.NextOp = NDO_NextOp;
@@ -1200,6 +1205,10 @@ _end:
 	if (strict::recompiled)
 	{
 		blk->guest_cycles = blockPipeline.blockClocks();
+		blk->codeWords.clear();
+		for (u32 address = blk->vaddr; address < blk->vaddr + blk->sh4_code_size; address += 2)
+			blk->codeWords.push_back(codeRead16(address));
+		blk->lineGens.assign(((blk->vaddr + blk->sh4_code_size + 31) >> 5) - (blk->vaddr >> 5) + 1, ~0u);
 		if (blk->BlockType == BET_Cond_0 || blk->BlockType == BET_Cond_1)
 			blk->taken_cycles = blockPipeline.blockTakenClocks();
 	}

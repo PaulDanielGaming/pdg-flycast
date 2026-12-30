@@ -493,7 +493,8 @@ void SSAOptimizer::ConstPropPass()
 				// If we know the address to read and it's in the same memory page(s) as the block
 				// and if those pages are read-only, then we can directly read the memory at compile time
 				// and propagate the read value as a constant.
-				if (op.op == shop_readm  && block->read_only
+				// (With console timing on the recompiler it stays a read: it goes through the data cache, at the time the instruction runs.)
+				if (op.op == shop_readm  && block->read_only && !strict::recompiled
 						&& (op.rs1._imm >> 12) >= (block->vaddr >> 12)
 						&& (op.rs1._imm >> 12) <= ((block->vaddr + block->sh4_code_size - 1) >> 12)
 						&& op.size <= 4)

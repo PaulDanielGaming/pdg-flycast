@@ -68,7 +68,7 @@ static void CCN_CCR_write(u32 addr, u32 value)
 	if (temp.ICI) {
 		DEBUG_LOG(SH4, "Sh4: i-cache invalidation %08X", Sh4cntx.pc);
 		//Shikigami No Shiro II uses ICI frequently
-		if (strict::exact)
+		if (strict::on)
 			icache.Invalidate();
 		temp.ICI = 0;
 	}

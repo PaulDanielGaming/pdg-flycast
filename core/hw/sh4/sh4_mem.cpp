@@ -374,10 +374,6 @@ static void trialWrite(u32 address, T data)
 	if (!bus.hasLock())
 		bus.beginBefore(strict::ahead);
 	ocache.WriteMem<T>(address, data);
-	// Main memory gets the data at once as well: the recompiler reads its code and its constants there, not through the cache.
-	// (A line dropped by ocbi without being written back is therefore in memory all the same.)
-	if ((address & 0x1c000000) == 0x0c000000 && address < 0xe0000000)
-		addrspace::writet<T>(address, data);
 }
 
 void strict::codeMiss(u32 address, u32 began, u32 issue)
@@ -388,6 +384,36 @@ void strict::codeMiss(u32 address, u32 began, u32 issue)
 	// The instruction waits for its line as in the pipeline of the interpreter: until the clock after the first words
 	if (data != 0 && data + 1 > now - (s64)issue)
 		p_sh4rcb->cntx.cycle_counter -= (int)(data + 1 - (now - (s64)issue));
+}
+
+u16 strict::codeWord(u32 address)
+{
+	if (const u8 *line = icache.held(address))
+		return *(const u16 *)&line[address & 0x1e];
+	return IReadMem16(address);
+}
+
+bool strict::codeCheck(void *blockInfo, u32 line, u32 began, u32 issue)
+{
+	RuntimeBlockInfo& block = *(RuntimeBlockInfo *)blockInfo;
+	if (!icache.holds(line))
+		codeMiss(line, began, issue);
+	const u32 first = block.vaddr & ~0x1fu;
+	const u8 *data = icache.held(line);
+	if (data != nullptr)
+	{
+		const u32 from = std::max(block.vaddr, line), to = std::min(block.vaddr + (u32)block.codeWords.size() * 2, line + 32);
+		for (u32 address = from; address < to; address += 2)
+			if (block.codeWords[(address - block.vaddr) / 2] != *(const u16 *)&data[address & 0x1e])
+			{
+				bm_DiscardBlock(&block);
+				return true;
+			}
+	}
+	const size_t slot = (line - first) / 32;
+	if (slot < block.lineGens.size())
+		block.lineGens[slot] = *icache.genOf(line);
+	return false;
 }
 
 // Code read without the instruction cache (P2, or the cache switched off). The words come over the bus one at a time and the bus reads

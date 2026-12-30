@@ -283,6 +283,42 @@ public:
 				genAhead(block, op);
 				if (!GenReadMemImmediate(op, block))
 				{
+					// Console timing: a read at a known address of main memory through the data cache (a constant of the program, mostly).
+					// The line is looked for here; a hit takes the data from it. Anything else goes the long way
+					Xbyak::Label cacheLong, cacheDone;
+					const bool cacheShort = strict::recompiled && !mmu_enabled() && op.rs1.is_imm() && op.rs3.is_null() && op.size <= 4
+							&& (op.rs1._imm & 0x1c000000) == 0x0c000000 && (op.rs1._imm >> 29) != 5 && (op.rs1._imm >> 29) != 7
+							&& (op.rs1._imm & (op.size - 1)) == 0
+							// (not where user mode could be refused the address: the block itself runs in privileged mode only, or the address is in P0)
+							&& ((s32)op.rs1._imm >= 0 || (s32)block->vaddr < 0);
+					if (cacheShort)
+					{
+						CCN_CCR_type oce;
+						oce.reg_data = 0;
+						oce.OCE = 1;
+						oce.ORA = 1;
+						mov(rax, (uintptr_t)&CCN_CCR);
+						mov(eax, dword[rax]);
+						and_(eax, oce.reg_data);
+						oce.ORA = 0;
+						cmp(eax, oce.reg_data);
+						jne(cacheLong);
+						mov(rax, (uintptr_t)ocache.lineOf(op.rs1._imm));
+						cmp(byte[rax], 0);
+						je(cacheLong);
+						cmp(dword[rax + Sh4OCache::tagOffset], Sh4OCache::tagOf(op.rs1._imm));
+						jne(cacheLong);
+						const int at = Sh4OCache::dataOffset + (op.rs1._imm & 0x1f);
+						if (op.size == 1)
+							movsx(ecx, byte[rax + at]);
+						else if (op.size == 2)
+							movsx(ecx, word[rax + at]);
+						else
+							mov(ecx, dword[rax + at]);
+						host_reg_to_shil_param(op.rd, rcx);
+						jmp(cacheDone, T_NEAR);
+						L(cacheLong);
+					}
 					// Not an immediate address
 					shil_param_to_host_reg(op.rs1, call_regs[0]);
 					if (!op.rs3.is_null())
@@ -314,6 +350,8 @@ public:
 						mov(rcx, rax);
 						host_reg_to_shil_param(op.rd, rcx);
 					}
+					if (cacheShort)
+						L(cacheDone);
 				}
 				break;
 
@@ -988,17 +1026,34 @@ private:
 			// (the fetch is five instructions ahead of the issue; a block's first is the target of a branch, fetched the clock before it issues)
 			const u32 issue = block->guest_cycles - std::min<u32>(list[i].second, block->guest_cycles);
 			const u32 began = i >= 5 ? block->guest_cycles - std::min<u32>(list[i - 5].second + 1, block->guest_cycles) : block->guest_cycles + 1;
+			// The line is held and has not been filled or changed since the block last looked at it: nothing to do
 			Xbyak::Label miss, held;
+			const size_t slot = (line - (block->vaddr & ~0x1fu)) / 32;
 			mov(rax, (uintptr_t)icache.lineOf(line));
 			cmp(byte[rax], 0);
 			je(miss);
 			cmp(dword[rax + Sh4ICache::tagOffset], Sh4ICache::tagOf(line));
-			je(held);
+			jne(miss);
+			if (slot < block->lineGens.size())
+			{
+				mov(rax, (uintptr_t)icache.genOf(line));
+				mov(eax, dword[rax]);
+				mov(call_regs64[0], (uintptr_t)&block->lineGens[slot]);
+				cmp(eax, dword[call_regs64[0]]);
+				je(held);
+			}
 			L(miss);
-			mov(call_regs[0], line);
-			mov(call_regs[1], std::max(began, issue + 1));
-			mov(call_regs[2], issue);
-			GenCall(strict::codeMiss);
+			mov(call_regs64[0], (uintptr_t)block);
+			mov(call_regs[1], line);
+			mov(call_regs[2], std::max(began, issue + 1));
+			mov(call_regs[3], issue);
+			GenCall(strict::codeCheck);
+			test(al, al);
+			jz(held);
+			// (main memory's code has changed and the line has been filled again: the block is gone; back for the one made anew)
+			mov(rax, (uintptr_t)&sh4ctx.cycle_counter);
+			add(dword[rax], block->guest_cycles);
+			jmp(exit_block, T_NEAR);
 			L(held);
 		}
 		L(done);

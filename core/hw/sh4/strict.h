@@ -18,6 +18,12 @@ void codeMiss(u32 address, u32 began, u32 issue);
 // The same for a block of code outside the cache (P2, or the cache switched off): each word is read over the bus
 void codeUncached(const void *block);
 // Code from the instruction cache follows code read without it: the bus stops reading ahead
+// The code a block was made from is the instruction cache's, where the cache holds the line, and main memory's otherwise (codeWord).
+// When a block is entered and a line it lies in is not held, or has been filled or changed since the block last looked (its count), codeCheck
+// fills it if need be (as codeMiss) and compares it with the block's instructions. True: they differ; the block is done away with and is
+// to be left at once. A console runs what its instruction cache holds, also after main memory has changed.
+u16 codeWord(u32 address);
+bool codeCheck(void *blockInfo, u32 line, u32 began, u32 issue);
 void codeCached();
 extern bool codeRunning;
 // An instruction that is illegal in a delay slot, by a console's answers

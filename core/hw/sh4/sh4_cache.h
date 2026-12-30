@@ -94,6 +94,7 @@ public:
 			// miss
 			line.valid = true;
 			line.address = tag;
+			gens[lineIndex(address)]++;
 			const u32 line_addr = physAddr & ~0x1f;
 			u8* const memPtr = GetMemPtr(line_addr, sizeof(line.data));
 			if (memPtr != nullptr)
@@ -138,6 +139,9 @@ public:
 		return line.valid && line.address == ((address >> 10) & 0x7ffff) ? line.data : nullptr;
 	}
 
+	// For the recompiler: a count for each line that goes up whenever the line is filled, made invalid or written through the arrays. A block
+	// keeps the count at which it last found the line to hold the code it was made from (strict.h, codeCheck)
+	const u32 *genOf(u32 address) const { return &gens[lineIndex(address)]; }
 	// For the recompiler's test in its own code: the line address would be in. Its valid flag is the first byte there, its tag the u32 at tagOffset
 	const void *lineOf(u32 address) const { return &lines[lineIndex(address)]; }
 	static constexpr int tagOffset = 4;
@@ -152,6 +156,7 @@ public:
 		cache_line& line = lines[lineIndex(address)];
 		line.valid = true;
 		line.address = tagOf(address);
+		gens[lineIndex(address)]++;
 		if (const u8 *memPtr = GetMemPtr(physAddr, sizeof(line.data)))
 			memcpy(line.data, memPtr, sizeof(line.data));
 		else
@@ -180,6 +185,7 @@ public:
 		line.valid = true;
 		line.address = (physAddr >> 10) & 0x7ffff;
 		memcpy(line.data, memPtr, sizeof(line.data));
+		gens[lineIndex(address)]++;
 		data = bus.fetchLine(physAddr, false);
 		return true;
 	}
@@ -188,12 +194,14 @@ public:
 	{
 		for (auto& line : lines)
 			line.valid = false;
+		changed();
 	}
 
 	void Reset(bool hard)
 	{
 		if (hard)
 			memset(&lines[0], 0, sizeof(lines));
+		changed();
 	}
 
 	void Serialize(Serializer& ser) {
@@ -201,6 +209,7 @@ public:
 	}
 	void Deserialize(Deserializer& deser) {
 		deser >> lines;
+		changed();
 	}
 
 	u32 ReadAddressArray(u32 addr)
@@ -213,6 +222,7 @@ public:
 	{
 		u32 index = (addr >> 5) & 0xFF;
 		cache_line& line = lines[index];
+		gens[index]++;
 		bool associative = (addr & 8) != 0;
 		if (!associative)
 		{
@@ -251,6 +261,7 @@ public:
 	{
 		u32 index = (addr >> 5) & 0xFF;
 		cache_line& line = lines[index];
+		gens[index]++;
 		*(u32 *)&line.data[addr & 0x1C] = data;
 	}
 
@@ -260,6 +271,8 @@ private:
 		u32 address;
 		u8 data[32];
 	};
+	u32 gens[256] {};
+	void changed() { for (u32& gen : gens) gen++; }
 
 	MmuError translateAddress(u32 address, u32& physAddr, bool& cached)
 	{
@@ -328,6 +341,14 @@ public:
 		this->ctx = ctx;
 		sh4cycles.init(ctx);
 	}
+
+	// For the recompiler's test in its own code, for a read at an address known when the block is made: the line the address would be in.
+	// Its valid flag is the first byte there, its tag the u32 at tagOffset, its 32 bytes from dataOffset on. A read that finds its line
+	// there with the cache on is a hit, which takes nothing but the data
+	const void *lineOf(u32 address) { return &lines[lineIndex(address)]; }
+	static constexpr int tagOffset = 4;
+	static constexpr int dataOffset = 8;
+	static u32 tagOf(u32 address) { return (address >> 10) & 0x7ffff; }
 
 	template<class T>
 	T ReadMem(u32 address)

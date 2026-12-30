@@ -31,6 +31,8 @@ struct RuntimeBlockInfo
 	// console timing on the recompiler: the clock, from the block's first, in which the instruction at each guest_offs issues
 	std::unordered_map<u32, u16> issueClock;
 	// the same in the order the instructions are carried out: address, clock
+	std::vector<u16> codeWords;	// console timing: the instructions it was made from, from vaddr on
+	std::vector<u32> lineGens;	// console timing: for each line of the instruction cache it lies in, the line's count when last looked at
 	std::vector<std::pair<u32, u16>> issueList;	// console timing: more when the block ends in a conditional branch that is taken
 	u32 guest_opcodes;
 	u32 host_opcodes;	// set by host code generator, optional
