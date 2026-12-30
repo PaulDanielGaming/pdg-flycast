@@ -349,6 +349,9 @@ public:
 
 		const u32 index = lineIndex(address);
 		cache_line& line = lines[index];
+		// RAM mode: H'7C000000 to H'7FFFFFFF is the array's own memory, with no tag and no valid bit (CCR.OCI leaves it as it is)
+		if (CCN_CCR.ORA && (address & 0xFC000000) == 0x7C000000)
+			return *(T*)&line.data[address & 0x1f];
 		const u32 tag = (physAddr >> 10) & 0x7ffff;
 		if (g_trc) trc_(physAddr, 0);
 		if (g_heat && (physAddr & 0x1c000000) == 0x0c000000) { u32 *h_ = g_heat + ((physAddr & 0xffffff) >> 5) * 2; h_[0]++; if (!line.valid || tag != line.address) h_[1]++; }
@@ -357,11 +360,7 @@ public:
 			// miss
 			if (bus.on)
 				bus.fill(Sh4Bus::Load, physAddr, victim(index, line));
-			if (line.dirty && line.valid)
-				// write-back needed
-				doWriteBack(index, line);
-			line.address = tag;
-			readCacheLine(physAddr, line);
+			fillLine(index, line, tag, physAddr);
 		}
 		else if (bus.on)
 			bus.hit(physAddr, false);
@@ -393,6 +392,11 @@ public:
 
 		const u32 index = lineIndex(address);
 		cache_line& line = lines[index];
+		if (CCN_CCR.ORA && (address & 0xFC000000) == 0x7C000000)
+		{
+			*(T*)&line.data[address & 0x1f] = data;
+			return;
+		}
 		const u32 tag = (physAddr >> 10) & 0x7ffff;
 		if (g_trc) trc_(physAddr, g_movca ? 6 : copyBack ? 1 : 7);
 		if (g_heat && (physAddr & 0x1c000000) == 0x0c000000) { u32 *h_ = g_heat + ((physAddr & 0xffffff) >> 5) * 2; h_[0]++; if (!line.valid || tag != line.address) h_[1]++; }
@@ -409,12 +413,20 @@ public:
 					else if (v != ~0u)
 						bus.writeBack(v, 2);
 				}
-				if (line.dirty && line.valid)
-					// write-back needed
-					doWriteBack(index, line);
-				line.address = tag;
-				if (g_movca) { line.valid = true; line.dirty = false; memset(line.data, 0xAA, sizeof(line.data)); }	// allocated, not read
-				else readCacheLine(physAddr, line);
+				if (!g_movca)
+					fillLine(index, line, tag, physAddr);
+				else
+				{
+					if (line.dirty && line.valid)
+						// write-back needed
+						doWriteBack(index, line);
+					line.address = tag;
+					// allocated, not read: the line keeps what it held, except the 8 bytes the store lies in, whose other word reads as 0
+					// (a console's answer: accucast, hil/hw/cache_suite.txt, movca)
+					line.valid = true;
+					line.dirty = false;
+					memset(&line.data[physAddr & 0x18], 0, 8);
+				}
 			}
 		}
 		else
@@ -510,10 +522,7 @@ public:
 			return;
 		if (bus.on)
 			bus.fill(Sh4Bus::Prefetch, physAddr, victim(index, line));
-		if (line.valid && line.dirty)
-			doWriteBack(index, line);
-		line.address = tag;
-		pfWait(); pfOn = true; readCacheLine(physAddr, line); pfOn = false; pfIndex = index;
+		pfWait(); pfOn = true; fillLine(index, line, tag, physAddr); pfOn = false; pfIndex = index;
 	}
 
 	void Invalidate()
@@ -580,7 +589,9 @@ public:
 			if (!line.valid || tag != line.address)
 				// Ignore the write
 				return;
-			if ((data & 3) != 0 && line.dirty)
+			// a hit that clears U writes the dirty line back first; one that leaves U set writes nothing
+			// (a console's answer: accucast, hil/hw/cache_suite.txt, assoc_write)
+			if ((data & 2) == 0 && line.dirty)
 				doWriteBack(index, line);
 		}
 		line.valid = data & 1;
@@ -628,6 +639,17 @@ private:
 		if (CCN_CCR.ORA && (address >> 29) == 3)
 			index |= 0x80;
 		return index;
+	}
+
+	// A miss: the line is read from memory before the line it replaces is written back, so a read of another address of the same
+	// memory gets what memory held (a console's answer: accucast, hil/hw/cache_suite.txt, alias_16k_and_oix)
+	void fillLine(u32 index, cache_line& line, u32 tag, u32 physAddr)
+	{
+		cache_line old = line;
+		line.address = tag;
+		readCacheLine(physAddr, line);
+		if (old.dirty && old.valid)
+			doWriteBack(index, old);
 	}
 
 	void readCacheLine(u32 address, cache_line& line)
