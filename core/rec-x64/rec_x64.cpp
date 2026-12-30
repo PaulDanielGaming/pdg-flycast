@@ -59,8 +59,8 @@ static const u8 *MemHandlerStart, *MemHandlerEnd;
 static UnwindInfo unwinder;
 #ifndef _WIN32
 static float xmmSave[4];
-static u32 mxcsrNow;
 #endif
+static u32 mxcsrNow;
 
 static void ngen_blockcheckfail(u32 pc) {
 	//printf("X64 JIT: SMC invalidation at %08X\n", pc);
