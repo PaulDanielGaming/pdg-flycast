@@ -636,6 +636,12 @@ public:
 				{
 					mov(rdx, (uintptr_t)&sh4ctx.cycle_counter);
 					sub(dword[rdx], block->taken_cycles);
+					// (code read over the bus: the rest of the block's fetches go by the clock before these)
+					if (strict::recompiled && (block->vaddr >> 29) == 5)
+					{
+						mov(rdx, (uintptr_t)&strict::codeTaken);
+						mov(dword[rdx], block->taken_cycles);
+					}
 				}
 				L(branch_not_taken);
 			}
@@ -992,7 +998,12 @@ private:
 			return;
 		if (area == 5)
 		{
+			// (a block that makes accesses has its code fetched up to each access in turn: genAhead)
+			bool accesses = false;
+			for (const shil_opcode& op : block->oplist)
+				accesses = accesses || op.op == shop_ifb || op.op == shop_readm || op.op == shop_writem;
 			mov(call_regs64[0], (uintptr_t)block);
+			mov(call_regs[1], accesses ? 0 : 1);
 			GenCall(strict::codeUncached);
 			return;
 		}
@@ -1006,6 +1017,7 @@ private:
 			test(dword[rax], ice.reg_data);
 			jnz(cacheOn);
 			mov(call_regs64[0], (uintptr_t)block);
+			mov(call_regs[1], 1);
 			GenCall(strict::codeUncached);
 			jmp(done, T_NEAR);
 			L(cacheOn);
@@ -1013,6 +1025,7 @@ private:
 			mov(rax, (uintptr_t)&strict::codeRunning);
 			cmp(byte[rax], 0);
 			je(stopped);
+			mov(call_regs[0], block->guest_cycles);
 			GenCall(strict::codeCached);
 			L(stopped);
 		}
@@ -1070,6 +1083,20 @@ private:
 		mov(dword[rax], block->guest_cycles > at ? block->guest_cycles - at : 0);
 		mov(rax, (uintptr_t)&strict::accessPc);
 		mov(dword[rax], block->vaddr + op.guest_offs - (op.delay_slot ? 1 : 0));
+		// Code read over the bus (P2): fetched as far as this instruction before its access
+		if ((block->vaddr >> 29) == 5 && !mmu_enabled())
+		{
+			const auto& list = block->issueList;
+			size_t count = list.size();
+			for (size_t i = 0; i < list.size(); i++)
+				if (list[i].first == block->vaddr + op.guest_offs)
+				{
+					count = i + 1;
+					break;
+				}
+			mov(call_regs[0], (u32)count);
+			GenCall(strict::codeUpTo);
+		}
 	}
 
 	bool GenReadMemImmediate(const shil_opcode& op, RuntimeBlockInfo* block)

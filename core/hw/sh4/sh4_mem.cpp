@@ -324,6 +324,7 @@ void strict::exceptionClock(bool slow)
 	strict::ahead = 0;
 	// (a tas.b that raised it has the bus no longer: the accesses that follow begin anew)
 	bus.unlock();
+	strict::codeStop();
 }
 
 [[noreturn]] static void trialRaise(const SH4ThrownException& ex)
@@ -425,54 +426,133 @@ static bool codeEndFalls;		// it ended in a conditional branch, which falls thro
 static s64 codeFromClock;
 static u32 codeFromWord;
 
-void strict::codeUncached(const void *blockInfo)
+// The block whose code is being read: its instructions are fetched as far as the one that makes an access before that access is made, so
+// that code and data come over the bus in the order they do on a console. What is left is fetched when the next block begins.
+static std::vector<std::pair<u32, u16>> codeList;
+static bool codePending;
+static bool codeSlot;		// the block ends in a conditional branch with a delay slot
+static s64 codeSlotWait;	// how long that slot waited for its code
+u32 strict::codeTaken;
+static size_t codeIdx;
+static s64 codeStart;
+static u32 codeCycles;
+static bool codeSequel;
+static u32 codeNextAddr;
+static bool codeFalls;
+
+// extra: clocks of a later block already counted
+static void codeAdvance(size_t upto, u32 extra)
 {
-	const RuntimeBlockInfo& block = *(const RuntimeBlockInfo *)blockInfo;
-	const s64 start = (s64)bus.now() - block.guest_cycles;
-	const bool follows = codeEndClock >= 0 && start >= codeEndClock && start <= codeEndClock + 4;
-	if (!follows)
-		bus.fetchCached();
-	const bool sequel = follows && codeEndFalls && block.vaddr == codeEndAddr;
-	s64 shift = 0;
-	s64 fromClock = sequel ? codeFromClock : start - 1;
-	u32 fromWord = sequel ? codeFromWord : block.vaddr & ~3;
-	const auto& list = block.issueList;
-	for (size_t i = 0; i < list.size(); i++)
+	const auto& list = codeList;
+	upto = std::min(upto, list.size());
+	if (codeIdx >= upto)
+		return;
+	const s64 start = codeStart;
+	// (what accesses and earlier fetches have held the block so far)
+	s64 shift = (s64)bus.now() - extra - start - codeCycles;
+	const s64 before = shift;
+	for (size_t i = codeIdx; i < upto; i++)
 	{
 		const s64 issue = start + list[i].second + shift;
 		s64 began = issue - 1;
-		if (i != 0 || sequel)
+		if (i != 0 || codeSequel)
 		{
 			// the fetch is five instructions ahead of the issue and reads on from the word it has
 			const s64 room = i >= 5 ? start + list[i - 5].second + shift + 1 : start;
-			const s64 reach = fromClock + (s64)((list[i].first - fromWord) / 4);
+			const s64 reach = codeFromClock + (s64)((list[i].first - codeFromWord) / 4);
 			began = std::min(std::max(reach, room), issue - 1);
 		}
-		bus.setFetch(began, issue, i == 0 && !sequel);
+		bus.setFetch(began, issue, i == 0 && !codeSequel);
 		bus.fetchWord(list[i].first & 0x1fffffff);
 		s64 data;
 		bool uncached;
 		if (bus.takeFetched(data, uncached))
 		{
 			if (data + 1 > issue)
+			{
 				shift += data + 1 - issue;
-			fromClock = data;
-			fromWord = list[i].first & ~3;
+				if (codeSlot && i + 1 == list.size())
+					codeSlotWait = data + 1 - issue;
+			}
+			codeFromClock = data;
+			codeFromWord = list[i].first & ~3;
 		}
 	}
-	p_sh4rcb->cntx.cycle_counter -= (int)shift;
-	codeEndClock = start + block.guest_cycles + shift;
-	codeEndAddr = block.vaddr + block.sh4_code_size;
-	codeEndFalls = block.BlockType == BET_Cond_0 || block.BlockType == BET_Cond_1;
-	codeFromClock = fromClock;
-	codeFromWord = fromWord;
+	p_sh4rcb->cntx.cycle_counter -= (int)(shift - before);
+	codeIdx = upto;
+}
+
+static void codeFinish(u32 extra)
+{
+	const u32 taken = strict::codeTaken;
+	strict::codeTaken = 0;
+	if (!codePending)
+		return;
+	codeAdvance(codeList.size(), extra + taken);
+	// The branch was on its way to its target while its delay slot waited for its code: that much less is left of the clocks it adds
+	if (taken != 0 && codeSlotWait != 0)
+		p_sh4rcb->cntx.cycle_counter += (int)std::min<s64>(taken, codeSlotWait);
+	codePending = false;
+	codeEndClock = (s64)bus.now() - extra;
+	codeEndAddr = codeNextAddr;
+	codeEndFalls = codeFalls;
+}
+
+void strict::codeUncached(const void *blockInfo, bool whole)
+{
+	const RuntimeBlockInfo& block = *(const RuntimeBlockInfo *)blockInfo;
+	codeFinish(block.guest_cycles);
+	const s64 start = (s64)bus.now() - block.guest_cycles;
+	const bool follows = codeEndClock >= 0 && start >= codeEndClock && start <= codeEndClock + 4;
+	if (!follows)
+		bus.fetchCached();
+	codeSequel = follows && codeEndFalls && block.vaddr == codeEndAddr;
+	if (!codeSequel)
+	{
+		codeFromClock = start - 1;
+		codeFromWord = block.vaddr & ~3;
+	}
+	codeList = block.issueList;
+	codeIdx = 0;
+	codeStart = start;
+	codeCycles = block.guest_cycles;
+	codeNextAddr = block.vaddr + block.sh4_code_size;
+	codeFalls = block.BlockType == BET_Cond_0 || block.BlockType == BET_Cond_1;
+	codeSlot = false;
+	if (codeFalls && codeList.size() >= 2)
+	{
+		const size_t at = (codeList[codeList.size() - 2].first - block.vaddr) / 2;
+		// (bt.s, bf.s)
+		codeSlot = at < block.codeWords.size() && (block.codeWords[at] & 0xfd00) == 0x8d00;
+	}
+	codeSlotWait = 0;
+	codePending = true;
 	codeRunning = true;
+	if (whole)
+		codeFinish(0);
+}
+
+void strict::codeUpTo(u32 count)
+{
+	if (codePending)
+		codeAdvance(count, 0);
 }
 
 bool strict::codeRunning;
 
-void strict::codeCached()
+// An exception has left the block: the rest of its code is not fetched
+void strict::codeStop()
 {
+	if (codePending)
+	{
+		codePending = false;
+		codeEndClock = -1;
+	}
+}
+
+void strict::codeCached(u32 cycles)
+{
+	codeFinish(cycles);
 	bus.fetchCached();
 	codeEndClock = -1;
 	codeRunning = false;
