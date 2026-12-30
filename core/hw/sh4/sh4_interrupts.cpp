@@ -16,6 +16,8 @@
 #include "oslib/oslib.h"
 #include "debug/gdb_server.h"
 #include "serialize.h"
+#include "strict.h"
+#include "emulator.h"
 #include <cassert>
 
 //these are fixed
@@ -201,7 +203,17 @@ void Do_Exception(u32 epc, Sh4ExceptionCode expEvn)
 	assert((expEvn >= Sh4Ex_TlbMissRead && expEvn <= Sh4Ex_SlotIllegalInstr)
 			|| expEvn == Sh4Ex_FpuDisabled || expEvn == Sh4Ex_SlotFpuDisabled || expEvn == Sh4Ex_UserBreak);
 	if (Sh4cntx.sr.BL != 0)
+	{
+		// With console timing: an exception while SR.BL = 1 resets the processor, and the console starts again from its boot ROM.
+		// (A program that returns from main into the disc's boot code ends this way.)
+		if (strict::on)
+		{
+			NOTICE_LOG(SH4, "SH4 exception %x at %08x while blocked: reset", (u32)expEvn, epc);
+			emu.requestReset();
+			return;
+		}
 		throw FlycastException("Fatal: SH4 exception when blocked");
+	}
 	CCN_EXPEVT = expEvn;
 
 	Sh4cntx.ssr = Sh4cntx.sr.getFull();
