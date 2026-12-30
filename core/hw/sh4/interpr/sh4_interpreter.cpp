@@ -60,6 +60,29 @@ bool strict::fpuChecked(u16 op)
 	}
 }
 
+bool strict::fpuInline(u16 op, bool pr)
+{
+	if (pr || (op >> 12) != 15)
+		return false;
+	return (op & 15) <= 3 || (op & 15) == 14 || (op & 0xf0ff) == 0xf06d;
+}
+
+void strict::fpuFlags(u32 kind, u32 a, u32 b, u32 c)
+{
+	Sh4Context *ctx = &p_sh4rcb->cntx;
+	const bool dn = ctx->fpscr.DN, rz = ctx->fpscr.RM == 1;
+	const float x = reinterpret_cast<float&>(a), y = reinterpret_cast<float&>(b), z = reinterpret_cast<float&>(c);
+	int sources;
+	if (kind == 5)
+		sources = fpexc::multiplyAdd(fpexc::operand(x, dn), fpexc::operand(y, dn), fpexc::operand(z, dn), rz, dn);
+	else if (kind == 4)
+		sources = fpexc::arithmetic(fpexc::Sqrt, fpexc::operand(x, dn), 0.f, rz, dn);
+	else
+		sources = fpexc::arithmetic((fpexc::Kind)kind, fpexc::operand(x, dn), fpexc::operand(y, dn), rz, dn);
+	sources &= 31;
+	ctx->fpscr.full = (ctx->fpscr.full & ~0x3f000u) | sources << 12 | sources << 2;
+}
+
 void strict::fpuCheck(Sh4Context *ctx, u32 op)
 {
 	if (fpexc::check(ctx, (u16)op))

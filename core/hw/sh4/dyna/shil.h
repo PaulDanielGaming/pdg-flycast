@@ -265,6 +265,7 @@ struct shil_opcode
 	u16 host_offs;
 	u16 guest_offs;
 	bool delay_slot;
+	bool fpu_flags = false;	// console timing on the recompiler: FPSCR's cause and flag fields are set after it (strict.h, fpuInline)
 
     std::string dissasm() const;
 };

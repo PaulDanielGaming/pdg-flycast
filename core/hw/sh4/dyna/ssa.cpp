@@ -429,6 +429,10 @@ void SSAOptimizer::ConstPropPass()
 	{
 		shil_opcode& op = block->oplist[opnum];
 
+		// (console timing on the recompiler: the operation is carried out as it stands, for FPSCR's cause and flag fields)
+		if (op.fpu_flags)
+			continue;
+
 		// TODO do shop_sub and others
 		if (op.op != shop_setab && op.op != shop_setae && op.op != shop_setgt && op.op != shop_setge && op.op != shop_sub && op.op != shop_fsetgt
 				 && op.op != shop_fseteq && op.op != shop_fdiv && op.op != shop_fsub && op.op != shop_fmac)
@@ -679,7 +683,7 @@ void SSAOptimizer::DeadCodeRemovalPass()
 			}
 			dead_code = dead_code && unused_rd;
 		}
-		if (dead_code && op.op != shop_readm)	// memory read on registers can have side effects
+		if (dead_code && op.op != shop_readm && !op.fpu_flags)	// memory read on registers can have side effects
 		{
 			//printf("%08x DEAD %s\n", block->vaddr + op.guest_offs, op.dissasm().c_str());
 			block->oplist.erase(block->oplist.begin() + opnum);

@@ -462,6 +462,7 @@ void strict::write32(u32 address, u32 data) { try { trialWrite<u32>(address, dat
 void strict::write64(u32 address, u64 data) { try { trialWrite<u64>(address, data); } catch (const SH4ThrownException& ex) { trialRaise(ex); } }
 
 bool strict::recompiled;
+u32 strict::hostMxcsr = 0x1f80;
 u32 strict::ahead;
 
 void addressError(u32 address, u32 size, bool write)

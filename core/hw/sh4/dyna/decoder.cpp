@@ -1104,19 +1104,21 @@ bool dec_DecodeBlock(RuntimeBlockInfo* rbi,u32 max_cycles)
 					if (state.cpu.is_delayslot && OpDesc[op]->SetPC())
 						throw FlycastException("Fatal: SH4 branch instruction in delay slot");
 					// Console timing on the recompiler: the check for FPU exceptions goes before the instruction
-					if (strict::recompiled && strict::fpuChecked(op) && !strict::fpuChecks(blk->fpu_cfg.full))
+					const bool unchecked = strict::recompiled && strict::fpuChecked(op) && !strict::fpuChecks(blk->fpu_cfg.full);
+					const size_t firstOp = blk->oplist.size();
+					if (unchecked)
 						blk->fpu_unchecked = true;
-					else if (strict::recompiled && strict::fpuChecked(op))
-					{
-						shil_opcode check;
-						check.op = shop_ifb;
-						check.rs1 = shil_param(2);
-						check.rs2 = shil_param(state.cpu.rpc + 2);
-						check.rs3 = shil_param(op);
-						check.guest_offs = state.cpu.rpc - blk->vaddr;
-						check.delay_slot = state.cpu.is_delayslot;
+					// (the instructions that set the two fields from the host's status are marked below, once their operations are made)
+					shil_opcode check;
+					check.op = shop_ifb;
+					check.rs1 = shil_param(2);
+					check.rs2 = shil_param(state.cpu.rpc + 2);
+					check.rs3 = shil_param(op);
+					check.guest_offs = state.cpu.rpc - blk->vaddr;
+					check.delay_slot = state.cpu.is_delayslot;
+					const bool inlined = unchecked && strict::fpuInline(op, blk->fpu_cfg.PR);
+					if (strict::recompiled && strict::fpuChecked(op) && !inlined)
 						blk->oplist.push_back(check);
-					}
 					if (!OpDesc[op]->rec_oph)
 					{
 						if (!dec_generic(op))
@@ -1136,6 +1138,19 @@ bool dec_DecodeBlock(RuntimeBlockInfo* rbi,u32 max_cycles)
 					else
 					{
 						OpDesc[op]->rec_oph(op);
+					}
+					if (inlined)
+					{
+						bool marked = false;
+						for (size_t i = firstOp; i < blk->oplist.size(); i++)
+						{
+							const shilop made = blk->oplist[i].op;
+							if (made == shop_fadd || made == shop_fsub || made == shop_fmul || made == shop_fdiv || made == shop_fsqrt || made == shop_fmac)
+								blk->oplist[i].fpu_flags = marked = true;
+						}
+						// (made some other way: the check goes before it after all)
+						if (!marked)
+							blk->oplist.insert(blk->oplist.begin() + firstOp, check);
 					}
 					state.cpu.rpc+=2;
 				}

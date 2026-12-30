@@ -2,6 +2,10 @@
 	Sh4 register storage/functions/utilities
 */
 
+#include "strict.h"
+#if defined(__x86_64__) || defined(_M_X64)
+#include <xmmintrin.h>
+#endif
 #include "types.h"
 #include "sh4_core.h"
 #include "sh4_interrupts.h"
@@ -140,6 +144,9 @@ void DYNACALL Sh4Context::UpdateFPSCR(Sh4Context *ctx)
 
 	ctx->old_fpscr = ctx->fpscr;
 	setHostRoundingMode(ctx->fpscr.RM, ctx->fpscr.DN);
+#if HOST_CPU == CPU_X64
+	strict::hostMxcsr = _mm_getcsr() & ~0x3fu;
+#endif
 }
 
 void Sh4Context::restoreHostRoundingMode()

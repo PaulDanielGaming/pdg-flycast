@@ -11,6 +11,9 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#if defined(__x86_64__) || defined(_M_X64)
+#include <xmmintrin.h>
+#endif
 
 namespace fpexc
 {
@@ -25,6 +28,44 @@ template<typename T> static inline T operand(T x, bool dn) { return dn && denorm
 template<typename T> static inline bool tiny(T r) { return std::fabs(r) < std::numeric_limits<T>::min(); }
 
 enum Kind { Add, Sub, Mul, Div, Sqrt };
+
+// The host carries the operation out once more, rounding as the SH4 would, and tells whether it was inexact or overflowed
+class HostOperation
+{
+public:
+	explicit HostOperation(bool towardZero)
+	{
+#if defined(__x86_64__) || defined(_M_X64)
+		// (the SSE control and status register alone: no call into the C library. Flush to zero and denormals as zero are off, so that a
+		// result in the denormalized range is seen as one)
+		saved = _mm_getcsr();
+		_mm_setcsr((saved & ~0xe07fu) | (towardZero ? 0x6000u : 0));
+#else
+		mode = fegetround();
+		fesetround(towardZero ? FE_TOWARDZERO : FE_TONEAREST);
+		feclearexcept(FE_ALL_EXCEPT);
+#endif
+	}
+	// FE_INEXACT, FE_OVERFLOW; the host's own state is put back
+	int done()
+	{
+#if defined(__x86_64__) || defined(_M_X64)
+		const unsigned now = _mm_getcsr();
+		_mm_setcsr(saved);
+		return ((now & 0x20) ? FE_INEXACT : 0) | ((now & 0x08) ? FE_OVERFLOW : 0);
+#else
+		const int host = fetestexcept(FE_INEXACT | FE_OVERFLOW);
+		fesetround(mode);
+		return host;
+#endif
+	}
+private:
+#if defined(__x86_64__) || defined(_M_X64)
+	unsigned saved;
+#else
+	int mode;
+#endif
+};
 
 // The sources of a + b, a - b, a * b, a / b or the square root of a
 template<typename T>
@@ -59,9 +100,7 @@ static int arithmetic(Kind kind, T a, T b, bool towardZero, bool dn)
 	if (!std::isfinite(a) || !std::isfinite(b))
 		return 0;
 	volatile T x = a, y = b, r;
-	const int mode = fegetround();
-	fesetround(towardZero ? FE_TOWARDZERO : FE_TONEAREST);
-	feclearexcept(FE_ALL_EXCEPT);
+	HostOperation operation(towardZero);
 	switch (kind)
 	{
 	case Add: r = x + y; break;
@@ -70,8 +109,7 @@ static int arithmetic(Kind kind, T a, T b, bool towardZero, bool dn)
 	case Div: r = x / y; break;
 	default: r = std::sqrt(x); break;
 	}
-	const int host = fetestexcept(FE_INEXACT | FE_OVERFLOW);
-	fesetround(mode);
+	const int host = operation.done();
 	const T result = r;
 	if (host & FE_OVERFLOW)
 		return O | I;
@@ -97,12 +135,9 @@ static int multiplyAdd(float a, float b, float c, bool towardZero, bool dn)
 	if (infinite || std::isinf(c))
 		return 0;
 	volatile float x = a, y = b, z = c, r;
-	const int mode = fegetround();
-	fesetround(towardZero ? FE_TOWARDZERO : FE_TONEAREST);
-	feclearexcept(FE_ALL_EXCEPT);
+	HostOperation operation(towardZero);
 	r = std::fma(x, y, z);
-	const int host = fetestexcept(FE_INEXACT | FE_OVERFLOW);
-	fesetround(mode);
+	const int host = operation.done();
 	const float result = r;
 	if (host & FE_OVERFLOW)
 		return O | I;

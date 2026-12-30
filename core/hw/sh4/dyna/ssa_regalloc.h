@@ -60,6 +60,12 @@ public:
 		{
 			FlushAllRegs(true);
 		}
+		else if (op->fpu_flags)
+		{
+			// (FPSCR is written in memory after it)
+			FlushReg(reg_fpscr, true);
+			FlushReg(reg_old_fpscr, true);
+		}
 		// (console timing on the recompiler: an access can raise an address error, as with the MMU)
 		else if ((mmu_enabled() || strict::recompiled) && (op->op == shop_readm || op->op == shop_writem || op->op == shop_pref))
 		{

@@ -59,6 +59,7 @@ static const u8 *MemHandlerStart, *MemHandlerEnd;
 static UnwindInfo unwinder;
 #ifndef _WIN32
 static float xmmSave[4];
+static u32 mxcsrNow;
 #endif
 
 static void ngen_blockcheckfail(u32 pc) {
@@ -196,6 +197,27 @@ public:
 			shil_opcode& op  = block->oplist[current_opid];
 
 			regalloc.OpBegin(&op, current_opid);
+
+			// Console timing: FPSCR's cause and flag fields after FADD, FSUB, FMUL, FDIV, FSQRT and FMAC in a block made without the checks
+			// (strict.h, fpuInline). The operands are kept and the host's status is cleared; afterwards the status is looked at
+			const bool fpuFlags = strict::recompiled && op.fpu_flags;
+			if (fpuFlags)
+			{
+				if (op.op == shop_fmac)
+				{
+					movd(call_regs[1], regalloc.MapXRegister(op.rs2));
+					movd(call_regs[2], regalloc.MapXRegister(op.rs3));
+					movd(call_regs[3], regalloc.MapXRegister(op.rs1));
+				}
+				else
+				{
+					movd(call_regs[1], regalloc.MapXRegister(op.rs1));
+					if (op.op != shop_fsqrt)
+						movd(call_regs[2], regalloc.MapXRegister(op.rs2));
+				}
+				mov(rax, (uintptr_t)&strict::hostMxcsr);
+				ldmxcsr(ptr[rax]);
+			}
 
 			switch (op.op)
 			{
@@ -513,6 +535,30 @@ public:
 #endif
 					shil_chf[op.op](&op);
 				break;
+			}
+			if (fpuFlags)
+			{
+				// nothing raised: the cause field is cleared. Inexact alone: cause and flag I. Anything else: by the operands
+				Xbyak::Label slow, done;
+				mov(rax, (uintptr_t)&mxcsrNow);
+				stmxcsr(ptr[rax]);
+				mov(eax, dword[rax]);
+				and_(eax, 0x3f);
+				mov(call_regs64[0], (uintptr_t)&sh4ctx.fpscr);
+				and_(dword[call_regs64[0]], ~0x3f000u);
+				// (a NaN goes by the operands: the SH4's signalling NaN is the host's quiet one and the other way round)
+				ucomiss(regalloc.MapXRegister(op.rd), regalloc.MapXRegister(op.rd));
+				jp(slow);
+				test(eax, eax);
+				jz(done);
+				cmp(eax, 0x20);
+				jne(slow);
+				or_(dword[call_regs64[0]], 0x1004);
+				jmp(done);
+				L(slow);
+				mov(call_regs[0], op.op == shop_fadd ? 0 : op.op == shop_fsub ? 1 : op.op == shop_fmul ? 2 : op.op == shop_fdiv ? 3 : op.op == shop_fsqrt ? 4 : 5);
+				GenCall(strict::fpuFlags);
+				L(done);
 			}
 			regalloc.OpEnd(&op);
 		}

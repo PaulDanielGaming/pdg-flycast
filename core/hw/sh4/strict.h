@@ -26,10 +26,17 @@ bool illegalInSlot(u16 op);
 bool privileged(u16 op);
 // Console timing on the recompiler, FPU exceptions. A block made while FPSCR has an enable bit set, or DN = 0 (where a denormalized operand
 // is an FPU error), carries the check before each FPU instruction that has one: fpuCheck, as the interpreter's (interpr/fpexc.h). With
-// neither, no FPU instruction can trap, the block is made without the checks and FPSCR's cause and flag fields are left as they are; such a
+// neither, no FPU instruction can trap and the block is made without the checks (its cause and flag fields: below); such a
 // block looks at FPSCR when it is entered and is made again with the checks if they are wanted by then. fpuChecked tells which instructions
 // have a check, fpuChecks whether this FPSCR wants them
 static inline bool fpuChecks(u32 fpscr) { return (fpscr & 0xf80) != 0 || (fpscr & 0x40000) == 0; }
+// In a block made without those checks FPSCR's cause and flag fields are still set by every FPU instruction that has a check. FADD, FSUB,
+// FMUL, FDIV, FSQRT and FMAC in single precision (fpuInline) are followed by a look at the host's own status: nothing raised, or inexact
+// alone, is written at once; anything else goes to fpuFlags with the operands (kind 0 to 5 in that order; FMAC: FR0, FRm, FRn).
+// The other instructions go through fpuCheck, which cannot trap there. hostMxcsr: the host's control register as FPSCR set it, flags clear
+bool fpuInline(u16 op, bool pr);
+void fpuFlags(u32 kind, u32 a, u32 b, u32 c);
+extern u32 hostMxcsr;
 bool fpuChecked(u16 op);
 void fpuCheck(struct Sh4Context *ctx, u32 op);
 // The pc of the access under way in recompiled code, odd (one less) in a delay slot; and where the recompiler takes up again after an exception
