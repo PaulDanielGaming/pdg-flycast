@@ -11,6 +11,13 @@ extern bool exact;
 // True with it on the recompiler (config::StrictCore 1, x64 only): a block's clocks by the pipeline's rules, its code through the instruction cache,
 // data accesses through the data cache's and the bus's model. No exceptions of the model
 extern bool recompiled;
+// What the block just left leaves to the next one (RuntimeBlockInfo::leavesNext, leavesTaken): results still under way, an instruction
+// that can take a partner, a branch taken. 0: nothing, also after an exception or an interrupt. A block entered with one takes the
+// clocks it costs after it (carried)
+extern u32 carry;
+// The one for the first block of an exception or interrupt handler (0 until the first block has been made)
+extern u32 carryEntry;
+void carried(void *block);
 // The recompiler's memory accesses while recompiled is true: through the data cache's and the bus's model, as the interpreter's
 // The recompiled code at a block's start, for a line of code the instruction cache does not hold. began, issue: clocks of the block already counted
 // that come after the line's fetch begins and after its first instruction issues
@@ -56,6 +63,10 @@ extern void (*resume)();
 // Console timing on the recompiler: an exception is being raised by the instruction strict::ahead was set for. The clock is put where the
 // handler's first instruction issues: 8 clocks after that instruction for TRAPA and address errors (slow), 6 for the others (interpr/pipeline.h, exception)
 void exceptionClock(bool slow);
+// An RTE has been carried out by a block that ends 'after' clocks after the RTE issued. The next TRAPA or address error starts no
+// sooner than nine clocks after it, and the first access made after it waits two clocks if its instruction issues before that
+void returned(u32 after);
+extern bool replay;
 // Set by the recompiled code before an instruction that may reach memory: clocks of the block already counted that come after that instruction issues
 extern u32 ahead;
 u8 read8(u32 address);

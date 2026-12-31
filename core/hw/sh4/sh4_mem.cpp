@@ -311,6 +311,8 @@ u8* GetMemPtr(u32 addr, u32 size)
 }
 
 bool strict::on;
+u32 strict::carry;
+u32 strict::carryEntry;
 bool strict::exact;
 
 u32 strict::accessPc;
@@ -318,10 +320,32 @@ void (*strict::resume)();
 
 // Console timing on the recompiler: an exception in an access made by recompiled code itself. That code has put its registers back before the
 // access and takes up again at the vector. (An access made by one of the interpreter's functions throws on to the recompiler's own handler.)
+static s64 exceptionReady;	// after a return from an exception: the clock from which the next slow one can start
+bool strict::replay;
+
+void strict::returned(u32 after)
+{
+	exceptionReady = (s64)bus.now() - after + 9;
+	strict::replay = true;
+}
+
+// The first access after a return from an exception, by an instruction that issues before exceptionReady: two clocks late
+static void replayWait()
+{
+	strict::replay = false;
+	if ((s64)bus.now() - (s64)strict::ahead < exceptionReady)
+		p_sh4rcb->cntx.cycle_counter -= 2;
+}
+
 void strict::exceptionClock(bool slow)
 {
-	p_sh4rcb->cntx.cycle_counter += (int)strict::ahead - (slow ? 8 : 6);
+	// The handler's first instruction issues seven clocks after the instruction that raised it (TRAPA, address errors), or five
+	const s64 now = (s64)bus.now();
+	const s64 issue = now - (s64)strict::ahead;
+	const s64 start = slow ? std::max(issue, exceptionReady) : issue;
+	p_sh4rcb->cntx.cycle_counter -= (int)(start + (slow ? 7 : 5) - now);
 	strict::ahead = 0;
+	strict::replay = false;
 	// (a tas.b that raised it has the bus no longer: the accesses that follow begin anew)
 	bus.unlock();
 	strict::codeStop();
@@ -357,6 +381,8 @@ static T trialRead(u32 address)
 	// (a store queue reads as 0: sh4_cache.h, ReadCachedMem)
 	if ((address >> 26) == 0x38)
 		return 0;
+	if (strict::replay)
+		replayWait();
 	if (!bus.hasLock())
 		bus.beginBefore(strict::ahead);
 	return ocache.ReadMem<T>(address);
@@ -372,6 +398,8 @@ static void trialWrite(u32 address, T data)
 	}
 	if ((address & (sizeof(T) - 1)) != 0 || userDenied(address))
 		trialAddressError(address, true);
+	if (strict::replay)
+		replayWait();
 	if (!bus.hasLock())
 		bus.beginBefore(strict::ahead);
 	ocache.WriteMem<T>(address, data);

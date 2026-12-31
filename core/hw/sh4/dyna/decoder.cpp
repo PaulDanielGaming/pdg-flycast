@@ -8,6 +8,7 @@
 #if FEAT_SHREC != DYNAREC_NONE
 
 #include "decoder.h"
+#include <map>
 #include "shil.h"
 #include "ngen.h"
 #include "hw/sh4/sh4_opcode_list.h"
@@ -28,6 +29,64 @@ static inline u16 codeRead16(u32 address) {
 
 // Console timing on the recompiler: a block's clocks by the pipeline's rules
 static Pipeline blockPipeline;
+
+// What blocks leave to the blocks after them, each kind once. The number is its place here plus 1
+static std::vector<std::vector<u8>> leftList;
+static std::map<std::vector<u8>, u32> leftNumbers;
+
+static u32 leftId(const std::vector<u8>& left)
+{
+	const auto it = leftNumbers.find(left);
+	if (it != leftNumbers.end())
+		return it->second;
+	leftList.push_back(left);
+	const u32 id = (u32)leftList.size();
+	leftNumbers[left] = id;
+	return id;
+}
+
+// The block has been entered after one that left something: its clocks are worked out again from that state, and the difference to
+// the clocks it has by itself is counted. Kept for the last four kinds it followed
+void strict::carried(void *blockInfo)
+{
+	RuntimeBlockInfo& block = *(RuntimeBlockInfo *)blockInfo;
+	const u32 id = strict::carry;
+	if (id == 0 || id > leftList.size())
+		return;
+	s32 extra = 0;
+	u32 taken = block.taken_cycles;
+	bool found = false;
+	for (int i = 0; i < 4; i++)
+		if (block.carryIds[i] == id)
+		{
+			extra = block.carryExtras[i];
+			taken = block.carryTakens[i];
+			found = true;
+			break;
+		}
+	if (!found)
+	{
+		blockPipeline.blockBegin(leftList[id - 1].data());
+		for (const auto& e : block.issueList)
+		{
+			const size_t at = (e.first - block.vaddr) / 2;
+			if (at < block.codeWords.size())
+				blockPipeline.blockOp(block.codeWords[at], e.first, block.timedFpscr);
+		}
+		extra = (s32)blockPipeline.blockClocks() - (s32)block.plainClocks;
+		if (block.BlockType == BET_Cond_0 || block.BlockType == BET_Cond_1)
+			taken = blockPipeline.blockTakenClocks();
+		block.carryIds[block.carryAt] = id;
+		block.carryExtras[block.carryAt] = extra;
+		block.carryTakens[block.carryAt] = taken;
+		block.carryAt = (block.carryAt + 1) % 4;
+	}
+	block.carryId = id;
+	block.carryExtra = extra;
+	block.carryTaken = taken;
+	block.takenNow = taken;
+	p_sh4rcb->cntx.cycle_counter -= extra;
+}
 
 #define BLOCK_MAX_SH_OPS_SOFT 500
 #define BLOCK_MAX_SH_OPS_HARD 511
@@ -1205,6 +1264,23 @@ _end:
 	if (strict::recompiled)
 	{
 		blk->guest_cycles = blockPipeline.blockClocks();
+		blk->plainClocks = blk->guest_cycles;
+		if (strict::carryEntry == 0)
+		{
+			std::vector<u8> entry;
+			blockPipeline.entryLeaves(entry);
+			strict::carryEntry = leftId(entry);
+		}
+		blk->timedFpscr = p_sh4rcb->cntx.fpscr.full;
+		blk->carryId = 0;
+		std::fill(std::begin(blk->carryIds), std::end(blk->carryIds), 0);
+		{
+			std::vector<u8> left;
+			blk->leavesNext = blockPipeline.blockLeaves(false, left) ? leftId(left) : 0;
+			blk->leavesTaken = 0;
+			if ((state.BlockType == BET_Cond_0 || state.BlockType == BET_Cond_1) && blockPipeline.blockLeaves(true, left))
+				blk->leavesTaken = leftId(left);
+		}
 		blk->codeWords.clear();
 		for (u32 address = blk->vaddr; address < blk->vaddr + blk->sh4_code_size; address += 2)
 			blk->codeWords.push_back(codeRead16(address));

@@ -28,6 +28,21 @@ struct RuntimeBlockInfo
 	fpscr_t fpu_cfg;
 	u32 guest_cycles;
 	u32 taken_cycles = 0;
+	// console timing on the recompiler: what the block leaves to the one after it (strict::carry; 0: nothing), by falling through or by
+	// an unconditional branch, and by its conditional branch taken; the clocks and FPSCR it was timed with; and for the last blocks it
+	// followed, how many clocks more it takes after them
+	u32 leavesNext = 0, leavesTaken = 0;
+	u32 plainClocks = 0;
+	u32 timedFpscr = 0;
+	u32 carryId = 0;
+	s32 carryExtra = 0;
+	u32 carryIds[4] = {};
+	s32 carryExtras[4] = {};
+	u32 carryAt = 0;
+	// the clocks its conditional branch adds when taken, as the block was entered this time, and after the blocks above
+	u32 takenNow = 0;
+	u32 carryTaken = 0;
+	u32 carryTakens[4] = {};
 	// console timing on the recompiler: the clock, from the block's first, in which the instruction at each guest_offs issues
 	std::unordered_map<u32, u16> issueClock;
 	// the same in the order the instructions are carried out: address, clock

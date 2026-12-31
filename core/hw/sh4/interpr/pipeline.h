@@ -3,6 +3,8 @@
 // (docs/sh4-timing.md, MIT licence, https://github.com/beigeceleron/accucast).
 // Times here are the pipeline's own: clocks in which it moved. What the bus held it for is added up beside them, so a hold moves all that is under way together.
 #pragma once
+#include <cstring>
+#include <vector>
 #include "types.h"
 #include "../bus.h"
 #include <algorithm>
@@ -215,12 +217,74 @@ public:
 
 	// ---- a block of code by the rules alone, for the recompiler: everything in the caches, no wait on the bus
 
-	void blockBegin()
+	// left: what the block before it leaves (blockLeaves), or nullptr for a block that begins with nothing under way
+	void blockBegin(const u8 *left = nullptr)
 	{
 		cyc = 0;
 		clear();
 		inSlot = false;
 		blockEnd = blockTaken = 0;
+		if (left == nullptr)
+			return;
+		Left l;
+		memcpy(&l, left, sizeof(l));
+		memcpy(ready, l.ready, sizeof(ready));
+		memcpy(locks, l.locks, sizeof(locks));
+		lockEnd = l.lockEnd;
+		dividerFree = l.dividerFree;
+		open = l.open;
+		openGroup = l.openGroup;
+		openPc = l.openPc;
+		if (l.target)
+		{
+			// the block's first instruction is the target of a taken branch
+			redirected = true;
+			redirect = 1;
+			targetEarly = false;
+		}
+	}
+	// What the entry into an exception or interrupt handler leaves to the handler's first block: SSR, SPC and SGR can be used two
+	// clocks after its first
+	void entryLeaves(std::vector<u8>& out) const
+	{
+		Left l;
+		memset(&l, 0, sizeof(l));
+		for (int r : { Ssr, Spc, Sgr })
+			l.ready[r].use = 3;
+		out.assign((const u8 *)&l, (const u8 *)&l + sizeof(l));
+	}
+	// What the block given so far leaves to the one that follows it: results and FPU stages still under way, the divider, an instruction
+	// that can take a partner, and if the next is the target of a taken branch. Clock 1 is the next block's first. taken: by its
+	// conditional branch. False, and out empty: nothing that the next block could notice
+	bool blockLeaves(bool taken, std::vector<u8>& out) const
+	{
+		const s64 end = taken ? std::max(std::max(next, blockEnd), blockTaken) : std::max(next, blockEnd);
+		const s64 shift = end - 1;
+		Left l;
+		memset(&l, 0, sizeof(l));
+		bool any = false;
+		const auto rel = [&](s64 t) { const s64 r = std::max<s64>(t - shift, 0); any = any || r > 1; return r; };
+		for (int r = 0; r < 64; r++)
+			l.ready[r] = { rel(ready[r].use), rel(ready[r].file), rel(ready[r].store), rel(ready[r].write) };
+		for (int i = 0; i < 4; i++)
+		{
+			l.locks[i].to = rel(locks[i].to);
+			l.locks[i].from = l.locks[i].to == 0 ? 0 : std::max<s64>(locks[i].from - shift, 0);
+		}
+		l.lockEnd = rel(lockEnd);
+		l.dividerFree = rel(dividerFree);
+		l.target = taken || blockEnd != 0;
+		l.open = !l.target && open && next == end;
+		if (l.open)
+		{
+			l.openGroup = openGroup;
+			l.openPc = openPc;
+		}
+		any = any || l.open || l.target;
+		out.clear();
+		if (any)
+			out.assign((const u8 *)&l, (const u8 *)&l + sizeof(l));
+		return any;
 	}
 	// One instruction of the block, in order (a delay slot after its branch)
 	void blockOp(u16 code, u32 pc, u32 fpscr)
@@ -802,6 +866,15 @@ private:
 
 	struct Ready { s64 use, file, store, write; };
 	struct Lock { s64 from, to; };
+	struct Left
+	{
+		Ready ready[64];
+		Lock locks[4];
+		s64 lockEnd, dividerFree;
+		u32 openPc;
+		Group openGroup;
+		bool open, target;
+	};
 
 	std::unique_ptr<Shape[]> shapes;
 	const Shape *last = nullptr;

@@ -156,6 +156,7 @@ static std::string dissasm_param(const shil_param& prm, bool comma)
 }
 
 #include "hw/sh4/sh4_core.h"
+#include "hw/sh4/strict.h"
 
 #define SHIL_MODE 1
 #include "shil_canonical.h"

@@ -185,6 +185,8 @@ void ResetInterruptMask(InterruptID intr)
 
 static void Do_Interrupt(Sh4ExceptionCode intEvn)
 {
+	// (console timing on the recompiler: what the handler's first block begins with)
+	strict::carry = strict::carryEntry;
 	CCN_INTEVT = intEvn;
 
 	Sh4cntx.ssr = Sh4cntx.sr.getFull();
@@ -202,6 +204,7 @@ void Do_Exception(u32 epc, Sh4ExceptionCode expEvn)
 {
 	assert((expEvn >= Sh4Ex_TlbMissRead && expEvn <= Sh4Ex_SlotIllegalInstr)
 			|| expEvn == Sh4Ex_FpuDisabled || expEvn == Sh4Ex_SlotFpuDisabled || expEvn == Sh4Ex_UserBreak);
+	strict::carry = strict::carryEntry;
 	if (Sh4cntx.sr.BL != 0)
 	{
 		// With console timing: an exception while SR.BL = 1 resets the processor, and the console starts again from its boot ROM.

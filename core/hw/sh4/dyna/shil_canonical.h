@@ -1062,6 +1062,8 @@ void,f1,(u32 epc, u32 delaySlot),
 		Do_Exception(epc - 2, Sh4Ex_SlotIllegalInstr);
 	else
 		Do_Exception(epc, Sh4Ex_IllegalInstr);
+	if (strict::recompiled)
+		strict::exceptionClock(false);
 )
 shil_compile
 (

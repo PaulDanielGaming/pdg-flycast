@@ -188,7 +188,56 @@ public:
 		}
 		mov(rax, (uintptr_t)&sh4ctx.cycle_counter);
 		sub(dword[rax], block->guest_cycles);
+		// Console timing: what the block before left under way (strict::carry) changes this block's clocks, and those its conditional
+		// branch adds when taken
+		if (strict::recompiled && !block->issueList.empty())
+		{
+			const bool cond = block->BlockType == BET_Cond_0 || block->BlockType == BET_Cond_1;
+			Xbyak::Label none, slow, done;
+			mov(rax, (uintptr_t)&strict::carry);
+			mov(eax, dword[rax]);
+			test(eax, eax);
+			jz(none);
+			mov(rdx, (uintptr_t)&block->carryId);
+			cmp(eax, dword[rdx]);
+			jne(slow);
+			mov(rdx, (uintptr_t)&block->carryExtra);
+			mov(eax, dword[rdx]);
+			mov(rdx, (uintptr_t)&sh4ctx.cycle_counter);
+			sub(dword[rdx], eax);
+			if (cond)
+			{
+				mov(rdx, (uintptr_t)&block->carryTaken);
+				mov(eax, dword[rdx]);
+				mov(rdx, (uintptr_t)&block->takenNow);
+				mov(dword[rdx], eax);
+			}
+			jmp(done, T_NEAR);
+			L(slow);
+			mov(call_regs64[0], (uintptr_t)block);
+			GenCall(strict::carried);
+			jmp(done, T_NEAR);
+			L(none);
+			if (cond)
+			{
+				mov(rdx, (uintptr_t)&block->takenNow);
+				mov(dword[rdx], block->taken_cycles);
+			}
+			L(done);
+		}
 		genCodeFetch(block);
+		// A block that ends in a TRAPA or an illegal instruction leaves what the exception's entry leaves
+		bool raises = false;
+		if (strict::recompiled && !block->oplist.empty())
+		{
+			for (const shil_opcode& o : block->oplist)
+				raises = raises || o.op == shop_illegal || (o.op == shop_ifb && o.rs1._imm != 2 && (o.rs3._imm & 0xff00) == 0xc300);
+			if (raises)
+			{
+				mov(rax, (uintptr_t)&strict::carry);
+				mov(dword[rax], 0);
+			}
+		}
 
 		regalloc.DoAlloc(block);
 
@@ -568,6 +617,8 @@ public:
 #endif
 
 			default:
+				if (op.op == shop_illegal)
+					genAhead(block, op);
 #ifndef CANONICAL_TEST
 				if (!genBaseOpcode(op))
 #endif
@@ -603,6 +654,26 @@ public:
 		regalloc.Cleanup();
 		current_opid = -1;
 
+		if (strict::recompiled)
+		{
+			// (a TRAPA or an illegal instruction has ended the block in a handler: what Do_Exception left for it stays)
+			if (!raises)
+			{
+				mov(rax, (uintptr_t)&strict::carry);
+				mov(dword[rax], block->issueList.empty() ? 0 : block->leavesNext);
+			}
+			// an RTE: when the next exception can start (strict::returned)
+			for (const auto& e : block->issueList)
+			{
+				const size_t at = (e.first - block->vaddr) / 2;
+				if (at < block->codeWords.size() && block->codeWords[at] == 0x002b)
+				{
+					mov(call_regs[0], block->guest_cycles > e.second ? block->guest_cycles - e.second : 0);
+					GenCall(strict::returned);
+					break;
+				}
+			}
+		}
 		mov(rax, (size_t)&sh4ctx.pc);
 
 		switch (block->BlockType) {
@@ -632,16 +703,29 @@ public:
 
 				jne(branch_not_taken, T_SHORT);
 				mov(dword[rax], block->BranchBlock);
-				if (block->taken_cycles != 0)
+				if (strict::recompiled && !block->issueList.empty())
+				{
+					mov(rdx, (uintptr_t)&strict::carry);
+					mov(dword[rdx], block->leavesTaken);
+				}
+				if (strict::recompiled && !block->issueList.empty())
+				{
+					// (the clocks the taken branch adds go by what the block was entered with: takenNow)
+					mov(rdx, (uintptr_t)&block->takenNow);
+					mov(ecx, dword[rdx]);
+					mov(rdx, (uintptr_t)&sh4ctx.cycle_counter);
+					sub(dword[rdx], ecx);
+					// (code read over the bus: the rest of the block's fetches go by the clock before these)
+					if ((block->vaddr >> 29) == 5)
+					{
+						mov(rdx, (uintptr_t)&strict::codeTaken);
+						mov(dword[rdx], ecx);
+					}
+				}
+				else if (block->taken_cycles != 0)
 				{
 					mov(rdx, (uintptr_t)&sh4ctx.cycle_counter);
 					sub(dword[rdx], block->taken_cycles);
-					// (code read over the bus: the rest of the block's fetches go by the clock before these)
-					if (strict::recompiled && (block->vaddr >> 29) == 5)
-					{
-						mov(rdx, (uintptr_t)&strict::codeTaken);
-						mov(dword[rdx], block->taken_cycles);
-					}
 				}
 				L(branch_not_taken);
 			}
