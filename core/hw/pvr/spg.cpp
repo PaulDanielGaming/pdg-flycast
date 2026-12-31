@@ -197,6 +197,7 @@ static int spg_line_sched(int tag, int cycles, int jitter, void *arg)
 			SPG_STATUS.vsync = 1;
 			readout.verticalBlank();
 			speedLog();
+			strict::watch();
 		}
 
 		if (SPG_VBLANK.vbend == prv_cur_scanline)

@@ -734,10 +734,23 @@ void Emulator::runInternal()
 		}
 		else
 		{
+			bool switched = false;	// console timing has been switched off and the CPU goes on
 			do {
 				resetRequested = false;
 
 				getSh4Executor()->Run();
+
+				if (strict::switching && !resetRequested)
+				{
+					strict::switchOff();
+					if (restartCpu())
+						resetRequested = switched = true;
+				}
+				if (switched)
+				{
+					switched = false;
+					continue;
+				}
 
 				if (resetRequested)
 				{
@@ -891,6 +904,7 @@ void loadGameSpecificSettings()
 	// The model is the Dreamcast's: its bus, its memory and its devices
 	if (!settings.platform.isConsole())
 		config::StrictTiming.override(false);
+	strict::loaded();
 	strict::update();
 }
 

@@ -20,6 +20,10 @@
 #include "bus.h"
 #include "sh4_interrupts.h"
 #include "hw/sh4/dyna/ngen.h"
+#include "hw/sh4/sh4_sched.h"
+#include "emulator.h"
+#include "oslib/oslib.h"
+#include <chrono>
 #include <cstdlib>
 #include <algorithm>
 
@@ -608,10 +612,61 @@ void addressError(u32 address, u32 size, bool write)
 	throw SH4ThrownException(pc, write ? Sh4Ex_AddressErrorWrite : Sh4Ex_AddressErrorRead);
 }
 
+bool strict::switching;
+static bool tooSlow;	// the PC did not keep up with console timing on this program
+
+void strict::watch()
+{
+	static u64 clock0;
+	static double real0;
+	static int slow;
+	if (!recompiled || !config::StrictAutoOff || switching)
+	{
+		real0 = 0;
+		return;
+	}
+	const double real = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+	const u64 clock = sh4_sched_now64();
+	if (real0 == 0 || clock < clock0 || real - real0 >= 3)
+	{
+		// the start, a reset or a loaded state, or a pause
+		real0 = real; clock0 = clock;
+		slow = 0;
+	}
+	else if (real - real0 >= 1)
+	{
+		const double speed = (clock - clock0) / 200000000.0 / (real - real0);
+		slow = speed < 0.97 ? slow + 1 : 0;
+		real0 = real; clock0 = clock;
+		if (slow >= 3)
+		{
+			slow = 0;
+			switching = true;
+			WARN_LOG(SH4, "Console timing: speed %.2f for three seconds, switched off", speed);
+			emu.getSh4Executor()->Stop();
+		}
+	}
+}
+
+void strict::switchOff()
+{
+	switching = false;
+	tooSlow = true;
+	update();
+	SetMemoryHandlers();
+	os_notify("Console Timing switched off: this PC is too slow for it here", 8000, "Flycast's own timing is used until another game is loaded. Settings, Advanced: Switch Off When Too Slow");
+}
+
+void strict::loaded()
+{
+	tooSlow = false;
+	switching = false;
+}
+
 void strict::update()
 {
 	const bool wasOn = on;
-	on = config::StrictTiming;
+	on = config::StrictTiming && !(tooSlow && config::StrictAutoOff && config::StrictCore == 1);
 	const bool wasRecompiled = recompiled;
 #if HOST_CPU == CPU_X64
 	recompiled = on && config::StrictCore == 1 && config::DynarecEnabled;

@@ -46,6 +46,8 @@ static void gui_settings_advanced()
 				T("Counts the time of the SH4's pipeline, its caches, main memory, the bus, the video chip, the drive and the controller ports as on a console. On unless switched off. See Console Timing Core."));
 		{
 			DisabledScope scope(!config::StrictTiming);
+			OptionCheckbox(T("Switch Off When Too Slow"), config::StrictAutoOff,
+					T("When the game has run slower than a console for three seconds, Console Timing is switched off until another game is loaded, and a message says so. Untick it to keep Console Timing on whatever the speed, for testing homebrew."));
 			std::array<const char *, 2> cores{ T("Interpreter, Whole Model"), T("Recompiler") };
 			OptionComboBox(T("Console Timing Core"), config::StrictCore, cores.data(), cores.size(),
 					T("Recompiler (the choice unless changed): needs CPU mode Dynarec. Counts the pipeline for each block of code, and the caches, main memory and the bus for each access; no address errors or other exceptions of the model. Interpreter: the whole model, whatever the CPU mode, slower than a console."));

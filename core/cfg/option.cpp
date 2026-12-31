@@ -26,6 +26,7 @@ namespace config {
 
 Option<bool> DynarecEnabled("Dynarec.Enabled", true);
 Option<bool> StrictTiming("Dreamcast.StrictTiming", true);
+Option<bool> StrictAutoOff("Dreamcast.StrictAutoOff", true);
 Option<int> DriveTiming("Dreamcast.DriveTiming", 1); // GDEMU
 Option<bool> TimingReadout("Dreamcast.TimingReadout");
 Option<int> StrictCore("Dreamcast.StrictCore", 1); // the recompiler
@@ -78,7 +79,7 @@ Option<bool> UseMipmaps("rend.UseMipmaps", true);
 Option<bool> Widescreen("rend.WideScreen");
 Option<bool> SuperWidescreen("rend.SuperWideScreen");
 Option<bool> ShowFPS("rend.ShowFPS");
-Option<bool> RenderToTextureBuffer("rend.RenderToTextureBuffer", true);
+Option<bool> RenderToTextureBuffer("rend.RenderToTextureBuffer");
 Option<bool> TranslucentPolygonDepthMask("rend.TranslucentPolygonDepthMask");
 Option<bool> ModifierVolumes("rend.ModifierVolumes", true);
 Option<int> TextureUpscale("rend.TextureUpscale2", 1);
@@ -126,7 +127,7 @@ Option<bool> NativeDepthInterpolation("rend.NativeDepthInterpolation", true);
 #else
 Option<bool> NativeDepthInterpolation("rend.NativeDepthInterpolation", false);
 #endif
-Option<bool> EmulateFramebuffer("rend.EmulateFramebuffer", true);
+Option<bool> EmulateFramebuffer("rend.EmulateFramebuffer", false);
 Option<bool> FixUpscaleBleedingEdge("rend.FixUpscaleBleedingEdge", true);
 Option<bool> CustomGpuDriver("rend.CustomGpuDriver", false);
 Option<bool> FramePacing("rend.FramePacing", true);

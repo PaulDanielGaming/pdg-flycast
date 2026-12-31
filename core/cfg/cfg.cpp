@@ -22,6 +22,24 @@ static void saveFile()
 	}
 }
 
+// Settings files of the builds of 29 and 30 December 2026 hold these three switched on, as those builds had them unless changed, and they
+// were too slow for some PCs. They are taken out of the file once, so that the program's own choice applies. DefaultsVersion: done
+static void renewDefaults()
+{
+	if (cfgdb.getInt("config", "DefaultsVersion", 0) >= 2)
+		return;
+	for (const char *key : { "rend.EmulateFramebuffer", "rend.RenderToTextureBuffer" })
+		if (!cfgdb.isTransient("config", key))
+			cfgdb.deleteEntry("config", key);
+	// (of the renderers, those that sort per pixel)
+	const RenderType renderer = (RenderType)cfgdb.getInt("config", "pvr.rend", 0);
+	if ((renderer == RenderType::OpenGL_OIT || renderer == RenderType::Vulkan_OIT || renderer == RenderType::DirectX11_OIT)
+			&& !cfgdb.isTransient("config", "pvr.rend"))
+		cfgdb.deleteEntry("config", "pvr.rend");
+	cfgdb.set("config", "DefaultsVersion", 2);
+	saveFile();
+}
+
 static void autoSave() {
 	if (autoSaving)
 		saveFile();
@@ -54,6 +72,7 @@ bool open()
 			saveFile();
 		}
 	}
+	renewDefaults();
 
 	return true;
 }

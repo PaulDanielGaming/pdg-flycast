@@ -61,7 +61,7 @@ void fpuCheck(struct Sh4Context *ctx, u32 op);
 extern u32 accessPc;
 extern void (*resume)();
 // Console timing on the recompiler: an exception is being raised by the instruction strict::ahead was set for. The clock is put where the
-// handler's first instruction issues: 8 clocks after that instruction for TRAPA and address errors (slow), 6 for the others (interpr/pipeline.h, exception)
+// handler's first instruction issues: seven clocks after that instruction for TRAPA and address errors (slow), five for the others (interpr/pipeline.h, exception)
 void exceptionClock(bool slow);
 // An RTE has been carried out by a block that ends 'after' clocks after the RTE issued. The next TRAPA or address error starts no
 // sooner than nine clocks after it, and the first access made after it waits two clocks if its instruction issues before that
@@ -78,4 +78,12 @@ void write16(u32 address, u16 data);
 void write32(u32 address, u32 data);
 void write64(u32 address, u64 data);
 void update();
+// At each vertical blank. With console timing on the recompiler and config::StrictAutoOff: when the machine has been slower than a console
+// for three seconds in a row, console timing is switched off until another program is loaded, and a message says so
+void watch();
+// Set by watch: the run loop calls switchOff between two blocks (Emulator::runInternal)
+extern bool switching;
+void switchOff();
+// A program is being loaded: console timing gets its chance again
+void loaded();
 }

@@ -351,6 +351,7 @@ using OptionString = Option<std::string>;
 
 extern Option<bool> DynarecEnabled;
 extern Option<bool> StrictTiming;	// console timing, see hw/sh4/strict.h. On unless switched off
+extern Option<bool> StrictAutoOff;	// console timing on the recompiler is switched off for the session when the PC is too slow for it (strict::watch)
 extern Option<int> StrictCore;		// with console timing, 0: the interpreter with the whole model, 1: the recompiler (hw/sh4/strict.h). 1 unless changed
 extern Option<int> MemoryTiming;		// with console timing, main memory, 0: the measured times of single accesses, 1: with the two extras fitted to a film program (hw/sh4/bus.cpp)
 extern Option<bool> SpeedReadout;	// the machine's time against real time on the screen (hw/pvr/spg.h)
@@ -421,16 +422,13 @@ public:
 #else
 	RendererOption() : Option<RenderType>("pvr.rend",
 #endif
-			// Transparent polygons sorted per pixel, the accurate way, unless changed. A graphics card without it gets the same API
-			// without it (rend_create_renderer)
+			// Transparent polygons sorted per triangle unless changed: sorting per pixel is too slow for some graphics hardware
 #if defined(USE_DX11)
-			RenderType::DirectX11_OIT
+			RenderType::DirectX11
 #elif defined(USE_DX9)
 			RenderType::DirectX9
 #elif !defined(USE_OPENGL)
-			RenderType::Vulkan_OIT
-#elif !defined(GLES2) && !defined(__APPLE__)
-			RenderType::OpenGL_OIT
+			RenderType::Vulkan
 #else
 			RenderType::OpenGL
 #endif

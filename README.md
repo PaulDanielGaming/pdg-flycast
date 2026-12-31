@@ -7,7 +7,7 @@ It has two uses. For playing, it is Flycast with five choices for how the pictur
 ## Settings
 
 - Picture (Settings, Video): Sharp, Smooth, Smooth with Scan Lines, CRT or CRT with Scan Lines.
-- Console Timing (Settings, Advanced): off for playing. It uses the interpreter and runs slower than a console.
+- Console Timing (Settings, Advanced): on unless switched off. When a game has run slower than a console for three seconds, it is switched off until another game is loaded and a message says so. Untick Switch Off When Too Slow to keep it on whatever the speed, for testing homebrew.
 - Drive (Settings, Advanced): the speed of the drive with Console Timing. 1.8 MB/s, GDEMU or GD-ROM Drive.
 
 ## Base
